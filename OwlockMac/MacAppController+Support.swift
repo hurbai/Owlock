@@ -176,31 +176,6 @@ extension MacAppController {
         }
     }
 
-    /// 兼容兜底：写入非模板化原始诊断文本
-    func logEvent(_ msg: String, category: LogEntry.Kind = .info, isKeyEvent: Bool = true) {
-        let nowStr = Self.logDateFormatter.string(from: Date())
-        let plainLine = "[\(nowStr)] \(msg)\n"
-        let record = StoredLogRecord(ts: nowStr, key: "", args: [msg], kind: category.rawValue, isKey: isKeyEvent)
-        let jsonLineData: Data? = (try? JSONEncoder().encode(record)).map { $0 + Data([0x0A]) }
-        let plainData = plainLine.data(using: .utf8)
-        let textURL = logFileURL
-        let jsonURL = structuredLogFileURL
-
-        logQueue.async {
-            let fm = FileManager.default
-            let dir = textURL.deletingLastPathComponent()
-            if !fm.fileExists(atPath: dir.path) {
-                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            }
-            if let plainData {
-                Self.appendLogData(plainData, line: plainLine, to: textURL, maxBytes: 200_000, keepTailLines: 500)
-            }
-            if let jsonLineData, let jsonStr = String(data: jsonLineData, encoding: .utf8) {
-                Self.appendLogData(jsonLineData, line: jsonStr, to: jsonURL, maxBytes: 220_000, keepTailLines: 500)
-            }
-        }
-    }
-
     private nonisolated static func appendLogData(
         _ data: Data,
         line: String,

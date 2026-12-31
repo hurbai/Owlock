@@ -14,7 +14,6 @@ struct SingleModeDevice: Identifiable, Equatable, Codable {
 final class SingleModeBLEScanner: NSObject {
     var onDevicesUpdated: (([SingleModeDevice]) -> Void)?
     var onTargetSignal: ((UUID, Int) -> Void)?
-    var onDiagnosticLog: ((String) -> Void)?
     /// 主动连接因「链路超时」断开（设备真的走出范围，而非 iOS 每 68 秒的常规空闲回收）时触发
     var onLinkLost: ((UUID) -> Void)?
 

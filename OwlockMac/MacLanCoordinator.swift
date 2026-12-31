@@ -314,6 +314,8 @@ final class MacLanCoordinator {
         listener?.cancel()
         listener = nil
         peers.removeAll()
+        loggedConflictSignatures.removeAll()
+        lastRelayConnectedLogAt.removeAll()
         if !lastPeerHostNames.isEmpty {
             lastPeerHostNames = []
             onPeerHostNamesChanged?([])

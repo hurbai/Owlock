@@ -795,11 +795,6 @@ extension MacUpdateManager {
         return nil
     }
 
-    /// 返回已受系统信任的本机签名证书 SHA-1 指纹（必须带 -v 校验 anchor trusted，确保 tccd 辅助功能/蓝牙与钥匙串在历次更新后持久保留）
-    nonisolated static func findTrustedLocalSignerSHA1() -> String? {
-        findTrustedLocalSignerIdentity()?.sha1
-    }
-
     private nonisolated static func findSignerSHA1(validOnly: Bool, keychainPath: String? = nil) -> String? {
         var args = validOnly
             ? ["find-identity", "-v", "-p", "codesigning"]
@@ -988,11 +983,6 @@ extension MacUpdateManager {
             throw UpdateError.signingFailed("本地证书已信任但尚未在独立钥匙串生效，请重试")
         }
         return newIdentity
-    }
-
-    @discardableResult
-    nonisolated static func ensureLocalSignerCertificate() throws -> String {
-        try ensureLocalSignerIdentity().sha1
     }
 
     /// 临时将独立签名钥匙串加入用户钥匙串搜索列表并在结束时还原：

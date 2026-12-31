@@ -315,10 +315,8 @@ final class MacAppController: NSObject, ObservableObject {
         var lastLanHandoverAt: Date = .distantPast
     }
 
-    private var lastRssiReceivedAt: Date?
     private var singleKeyStates: [UUID: SingleKeySignalState] = [:]
     private var wasPhonePresentInCurrentSession: Bool = false
-    private var isApproachArmed: Bool = false
     private var lockedByAutoLeaveAt: Date? = nil
     private var systemSleepAssertionID: IOPMAssertionID = 0
     let logQueue = DispatchQueue(label: "com.owlock.log", qos: .utility)
@@ -429,9 +427,6 @@ final class MacAppController: NSObject, ObservableObject {
         singleScanner.onTargetSignal = { [weak self] id, rssi in
             self?.handleSingleModeSignal(deviceId: id, rawRSSI: rssi)
         }
-        singleScanner.onDiagnosticLog = { [weak self] msg in
-            self?.logEvent(msg)
-        }
         singleScanner.onLinkLost = { [weak self] id in
             guard let self else { return }
             var state = self.singleKeyStates[id] ?? SingleKeySignalState()
@@ -489,13 +484,11 @@ final class MacAppController: NSObject, ObservableObject {
                     self.singleKeyStates[dev.id] = state
                     if state.isApproachArmed { anyArmed = true }
                 }
-                self.isApproachArmed = anyArmed
                 self.lockedByAutoLeaveAt = nil
-                if self.isApproachArmed && self.isApproachUnlockActive {
+                if anyArmed && self.isApproachUnlockActive {
                     self.logEvent(key: "log.approach.ready_after_lock", category: .info)
                 }
             } else {
-                self.isApproachArmed = false
                 self.lockedByAutoLeaveAt = nil
                 for key in self.singleKeyStates.keys {
                     self.singleKeyStates[key]?.isApproachArmed = false
@@ -505,8 +498,6 @@ final class MacAppController: NSObject, ObservableObject {
                     self.singleKeyStates[key]?.farWeakWhileLockedSince = nil
                     self.singleKeyStates[key]?.hasReleasedWeakThisDeparture = false
                 }
-                // 解锁进入桌面后，必须收到一次“本轮新鲜的实时 RSSI 心跳”才认定设备在桌边
-                self.lastRssiReceivedAt = Date()
                 // 若应用启动时正处于锁屏态导致未完成新版钥匙串归属交接，解锁回桌面后自动补做一次
                 self.prewarmKeychainAccessAfterBinaryChangeIfNeeded()
             }
@@ -818,7 +809,6 @@ final class MacAppController: NSObject, ObservableObject {
         singleKeyStates[resolvedDevice.id] = state
 
         let now = Date()
-        lastRssiReceivedAt = now
         if let best = bestFreshFilteredSingleRSSI(now: now) {
             currentRSSI = best
         } else {
@@ -899,7 +889,6 @@ final class MacAppController: NSObject, ObservableObject {
             currentRSSI = nil
             rssiHistory.removeAll()
             wasPhonePresentInCurrentSession = false
-            isApproachArmed = false
             singleWatchdogTimer?.invalidate()
             singleWatchdogTimer = nil
             weakSignalSince = nil
@@ -910,7 +899,6 @@ final class MacAppController: NSObject, ObservableObject {
             let now = Date()
             currentRSSI = bestFreshFilteredSingleRSSI(now: now)
             isPhoneConnected = (currentRSSI != nil)
-            isApproachArmed = singleKeyStates.values.contains { $0.isApproachArmed }
             setEventText(key: "status.removed_key", [String(describing: removed.name)])
         }
         logEvent(key: "log.device.removed", category: .info, args: [removed.name])
@@ -928,7 +916,6 @@ final class MacAppController: NSObject, ObservableObject {
         currentRSSI = nil
         rssiHistory.removeAll()
         wasPhonePresentInCurrentSession = false
-        isApproachArmed = false
         lockedByAutoLeaveAt = nil
         singleWatchdogTimer?.invalidate()
         singleWatchdogTimer = nil
@@ -1135,9 +1122,6 @@ final class MacAppController: NSObject, ObservableObject {
                 state.isApproachArmed = true
                 singleKeyStates[dev.id] = state
             }
-            isApproachArmed = !singleModeDevices.isEmpty
-        } else {
-            isApproachArmed = false
         }
 
         singleScanner.setDiscoveringNewDevices(false)
@@ -1217,7 +1201,6 @@ final class MacAppController: NSObject, ObservableObject {
                 }
                 singleKeyStates[dev.id] = state
             }
-            isApproachArmed = singleKeyStates.values.contains { $0.isApproachArmed }
             if freshestSilence >= 30.0 {
                 if isPhoneConnected {
                     isPhoneConnected = false
@@ -1272,7 +1255,6 @@ final class MacAppController: NSObject, ObservableObject {
                         logAutoLockDeferredIfNeeded(deferReasonKey)
                         return
                     }
-                    isApproachArmed = true
                     for key in singleKeyStates.keys {
                         singleKeyStates[key]?.linkLostAt = nil
                     }
@@ -1371,7 +1353,6 @@ final class MacAppController: NSObject, ObservableObject {
         }
 
         singleKeyStates[deviceId] = state
-        lastRssiReceivedAt = now
 
         // 多钥匙聚合：取所有活跃钥匙中信号最强者用于曲线显示、状态栏与离桌判断
         let aggregateFiltered = bestFreshFilteredSingleRSSI(now: now) ?? filteredRSSI
@@ -1446,11 +1427,6 @@ final class MacAppController: NSObject, ObservableObject {
                 state.approachAwaySince = nil
             }
             singleKeyStates[device.id] = state
-            let newArmed = singleKeyStates.values.contains { $0.isApproachArmed }
-            if isApproachArmed != newArmed {
-                isApproachArmed = newArmed
-                updateSingleRssiPollInterval()
-            }
             return
         }
 
@@ -1485,7 +1461,6 @@ final class MacAppController: NSObject, ObservableObject {
                     singleKeyStates[key]?.approachAwaySince = nil
                     singleKeyStates[key]?.consecutiveApproachHits = 0
                 }
-                isApproachArmed = false
 
                 let saverActive = screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()
                 pendingWakeReason = saverActive ? "approach_screensaver" : "approach_wake"
@@ -1745,7 +1720,6 @@ final class MacAppController: NSObject, ObservableObject {
                 weakSignalSince = nil
                 logEvent(key: "log.lock.weak_signal", category: .lock, args: [String(rssi), String(Int(lockRssiThreshold))])
                 setEventText(key: "status.left_desk_dbm_screen_locked", [String(describing: rssi)])
-                isApproachArmed = true
                 executeAutoLeaveLock()
             }
         } else {
