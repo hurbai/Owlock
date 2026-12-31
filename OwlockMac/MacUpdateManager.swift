@@ -335,11 +335,6 @@ final class MacUpdateManager: NSObject, ObservableObject {
             try await Task.detached(priority: .userInitiated) {
                 let signer = try Self.ensureLocalSignerIdentity()
                 try Self.resignAppBundle(at: extractedAppURL, identity: signer.sha1, keychainPath: signer.keychainPath)
-                // 在替换退出前，由当前已授权旧版将钥匙串条目的严格 ACL 精准交接给刚验签通过的新版（不放宽给其他应用，后续 0 弹窗）
-                _ = KeychainHelper.handoffStrictAccess(
-                    account: MacUnlocker.passwordKeychainAccount,
-                    toAppAt: extractedAppURL
-                )
             }.value
             onDiagnosticLog?("新版 Owlock 已使用本机固定证书（\(Self.localSignerName)）完成签名")
 
@@ -1120,9 +1115,9 @@ extension MacUpdateManager {
                 "First-Launch Setup"
             )
             alert.informativeText = lang.t(
-                "即将为您配置本机专属更新签名证书（仅需验证一次系统密码）。\n\n完成后，您接下来授予的蓝牙、辅助功能权限与开机密码将在今后所有版本升级中自动保留，后续更新全程零弹窗、无需重复设置。",
-                "即將為您設定本機專屬更新簽章憑證（僅需驗證一次系統密碼）。\n\n完成後，您接下來授予的藍牙、輔助使用權限與開機密碼將在今後所有版本升級中自動保留，後續更新全程零彈窗、無需重複設定。",
-                "Owlock will set up a local signing certificate (requires your macOS password once).\n\nYour Bluetooth, Accessibility permissions, and saved password will then persist automatically across all future updates with zero prompts."
+                "即将为您配置本机专属更新签名证书（仅需验证一次系统密码）。\n\n完成后，您接下来授予的蓝牙与辅助功能权限将在今后所有版本升级中自动保留，无需每次重新设置系统权限。",
+                "即將為您設定本機專屬更新簽章憑證（僅需驗證一次系統密碼）。\n\n完成後，您接下來授予的藍牙與輔助使用權限將在今後所有版本升級中自動保留，無需每次重新設定系統權限。",
+                "Owlock will set up a local signing certificate (requires your macOS password once).\n\nYour Bluetooth and Accessibility permissions will then persist automatically across all future updates."
             )
             alert.addButton(withTitle: lang.t("继续", "繼續", "Continue"))
             alert.addButton(withTitle: lang.t("暂不", "暫不", "Skip for Now"))
@@ -1146,10 +1141,6 @@ extension MacUpdateManager {
                     throw UpdateError.installFailed("复制应用包失败：\(copyRes.stderr)")
                 }
                 try Self.resignAppBundle(at: stagedAppURL, identity: signer.sha1, keychainPath: signer.keychainPath)
-                _ = KeychainHelper.handoffStrictAccess(
-                    account: MacUnlocker.passwordKeychainAccount,
-                    toAppAt: stagedAppURL
-                )
                 UserDefaults.standard.set(true, forKey: Self.openPanelAfterBootstrapKey)
                 try Self.launchAtomicSwapAndRestart(
                     stagedAppURL: stagedAppURL,

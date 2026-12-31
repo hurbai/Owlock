@@ -73,65 +73,54 @@ public enum KeychainHelper {
             kSecAttrAccount as String: account
         ]
         let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        if status == errSecSuccess || status == errSecItemNotFound {
+            return true
+        }
+        // 当条目仍归属于旧版本二进制 cdhash 分区时，SecItemDelete 会返回 errSecInvalidOwnerEdit (-25244)，
+        // 通过系统 security CLI 仅按 service/account 删除旧归属条目（绝不通过命令行传递任何密码数据）。
+        return deleteWithSecurityCLI(account: account)
     }
 
-    /// 严格 ACL 钥匙串接力交接（零放宽安全性 + 零密码弹窗）：
-    /// 在应用内自更新完成新版签名后、原子替换退出前，由当前已获授权的旧版进程将钥匙串条目的严格访问控制列表
-    /// 仅授权给 `[当前旧版, 刚验签通过的新版 stagedAppURL]`（其他任何程序包括同 Bundle ID 伪造程序均被系统拒绝），
-    /// 并同步授予新版 `kSecACLAuthorizationChangeACL` 权限以支持无限代无缝接力，彻底消除更新后的钥匙串弹窗。
+    /// 在严格 ACL 模式下完成新版二进制对钥匙串条目的归属权接管（不放宽 ACL 安全性）：
+    /// macOS `login.keychain-db` 对无 Apple Team ID 的应用强制绑定创建者二进制 `cdhash` 分区；
+    /// 新版在桌面亮屏阶段完成 1 次用户授权读取后，立即删除旧版 `cdhash` 归属条目并由当前新版进程通过 `SecItemAdd` 原生重写，
+    /// 使条目严格归属于当前新版 `cdhash`（其他任何程序仍被系统拒绝访问），从而彻底杜绝锁屏界面后再次弹钥匙串授权窗卡死自动解锁。
     @discardableResult
-    public static func handoffStrictAccess(account: String, toAppAt nextAppURL: URL) -> Bool {
-        guard hasItem(account: account) else { return true }
-        guard let secretData = loadData(account: account), !secretData.isEmpty else {
-            return false
-        }
-
-        var selfApp: SecTrustedApplication?
-        var nextApp: SecTrustedApplication?
-        guard SecTrustedApplicationCreateFromPath(nil, &selfApp) == errSecSuccess,
-              let trustedSelf = selfApp,
-              SecTrustedApplicationCreateFromPath(nextAppURL.path, &nextApp) == errSecSuccess,
-              let trustedNext = nextApp else {
-            return false
-        }
-
-        let trustedList = [trustedSelf, trustedNext] as CFArray
-        var accessRef: SecAccess?
-        guard SecAccessCreate("Owlock" as CFString, trustedList, &accessRef) == errSecSuccess,
-              let access = accessRef else {
-            return false
-        }
-
-        // 同时授予新版修改/删除 ACL 权限，使新版在未来下一次升级时同样能无缝交接给下下版
-        if let changeACLs = SecAccessCopyMatchingACLList(access, kSecACLAuthorizationChangeACL) as? [SecACL] {
-            for acl in changeACLs {
-                _ = SecACLSetContents(acl, trustedList, "Owlock" as CFString, SecKeychainPromptSelector(rawValue: 0))
-            }
-        }
-
-        let deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        guard SecItemDelete(deleteQuery as CFDictionary) == errSecSuccess else {
-            return false
-        }
+    public static func reownStrictItem(account: String, data: Data) -> Bool {
+        guard !data.isEmpty else { return false }
+        guard delete(account: account) else { return false }
 
         let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: secretData,
-            kSecAttrAccess as String: access
+            kSecValueData as String: data
         ]
         let status = SecItemAdd(addQuery as CFDictionary, nil)
         if status == errSecSuccess {
             return true
         }
-        // 极端兜底：若带自定义 ACL 写回失败，立刻回退普通写回，确保绝不丢失用户已保存的开机密码
-        return saveData(secretData, account: account)
+        if status == errSecDuplicateItem, deleteWithSecurityCLI(account: account) {
+            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        }
+        return saveData(data, account: account)
+    }
+
+    private static func deleteWithSecurityCLI(account: String) -> Bool {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        proc.arguments = ["delete-generic-password", "-s", service, "-a", account]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            // 0 = 删除成功；44 = errSecItemNotFound（已不存在）
+            return proc.terminationStatus == 0 || proc.terminationStatus == 44
+        } catch {
+            return false
+        }
     }
 }

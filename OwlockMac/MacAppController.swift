@@ -462,6 +462,8 @@ final class MacAppController: NSObject, ObservableObject {
                 }
                 // 解锁进入桌面后，必须收到一次“本轮新鲜的实时 RSSI 心跳”才认定设备在桌边
                 self.lastRssiReceivedAt = Date()
+                // 若应用启动时正处于锁屏态导致未完成新版钥匙串归属交接，解锁回桌面后自动补做一次
+                self.prewarmKeychainAccessAfterBinaryChangeIfNeeded()
             }
             self.resetAutoLockTracking()
             self.updateSingleRssiPollInterval()
@@ -572,22 +574,42 @@ final class MacAppController: NSObject, ObservableObject {
     }
 
     private static let keychainWarmedCDHashKey = "owlock_keychain_warmed_cdhash"
+    private var hasAttemptedKeychainPrewarmThisLaunch: Bool = false
 
-    /// 更新或重签后二进制 CDHash 发生变化时，在桌面亮屏阶段主动做一次钥匙串访问预热：
-    /// 若 macOS 严格 ACL 要求用户点一次「始终允许」，弹窗会立刻出现在桌面上而不是被挡在锁屏界面后面导致首次自动解锁卡死。
+    /// 更新或重签后二进制 CDHash 发生变化时，在桌面亮屏阶段完成 1 次钥匙串读取并立即由新版重新写入（严格 ACL 归属接管）：
+    /// 即使在系统确认弹窗中直接按回车点「允许」，新版也会立刻将条目切换归属于当前二进制 `cdhash`，
+    /// 既保持最严格的钥匙串进程隔离安全性，又彻底杜绝后续锁屏界面背后再次弹窗卡死自动解锁。
     private func prewarmKeychainAccessAfterBinaryChangeIfNeeded() {
-        guard hasPassword, !MacScreenMonitor.queryCurrentLockState() else { return }
+        guard hasPassword,
+              !hasAttemptedKeychainPrewarmThisLaunch,
+              !MacScreenMonitor.queryCurrentLockState() else { return }
         let currentHash = MacUpdateManager.currentBundleCDHash()
         let defaultsKey = Self.keychainWarmedCDHashKey
         if UserDefaults.standard.string(forKey: defaultsKey) == currentHash {
+            hasAttemptedKeychainPrewarmThisLaunch = true
             return
         }
-        Task.detached(priority: .userInitiated) {
+        hasAttemptedKeychainPrewarmThisLaunch = true
+        Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 450_000_000)
-            let isLocked = await MainActor.run { MacScreenMonitor.queryCurrentLockState() }
-            guard !isLocked else { return }
-            if KeychainHelper.loadData(account: MacUnlocker.passwordKeychainAccount) != nil {
+            guard let self else { return }
+            guard !MacScreenMonitor.queryCurrentLockState() else {
+                self.hasAttemptedKeychainPrewarmThisLaunch = false
+                return
+            }
+            let reowned = await Task.detached(priority: .userInitiated) {
+                guard let secretData = KeychainHelper.loadData(account: MacUnlocker.passwordKeychainAccount),
+                      !secretData.isEmpty else {
+                    return false
+                }
+                return KeychainHelper.reownStrictItem(
+                    account: MacUnlocker.passwordKeychainAccount,
+                    data: secretData
+                )
+            }.value
+            if reowned {
                 UserDefaults.standard.set(currentHash, forKey: defaultsKey)
+                self.logEvent("已完成新版钥匙串严格归属交接，后续锁屏自动解锁无需再次验证")
             }
         }
     }
