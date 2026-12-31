@@ -33,8 +33,8 @@
 "log.keychain.reowned" = "已完成新版鑰匙圈嚴格歸屬交接，後續鎖屏自動解鎖無需再次驗證";
 "log.lan.peer_bound" = "區域網路偵測：%1$@ 也綁定了「%2$@」";
 "log.lan.peer_connected" = "區域網路偵測：%1$@ 正連接「%2$@」，兩台 Mac 同時綁定同一裝置可能互相搶佔藍牙";
-"log.lan.relay_connected" = "已與區域網路同桌裝置「%1$@」建立即時藍牙訊號協作";
-"log.lan.relay_enabled" = "已開啟同桌多機訊號共享（區域網路 Bonjour 協作）";
+"log.lan.relay_connected" = "已與同區域網路裝置「%1$@」建立即時藍牙訊號協作";
+"log.lan.relay_enabled" = "已開啟同區域網路多機訊號共享（Bonjour 協作）";
 "log.lock.all_keys_gone" = "所有鑰匙已離開且鍵鼠已閒置，已自動鎖屏";
 "log.lock.deferred_audio" = "偵測到正在播放音訊，暫緩自動鎖屏";
 "log.lock.deferred_display" = "偵測到應用程式正在阻止息屏（看劇/會議/簡報），暫緩自動鎖屏";
@@ -95,7 +95,7 @@
 "main.5s" = "5 秒";
 "main.accessibility_required" = "需要輔助使用權限";
 "main.add_backup_key_up_to" = "新增備用鑰匙（最多 %1$@ 台）";
-"main.also_enable_same_desk_signal" = "已在對端「%1$@」發現「%2$@」，請在對方設定中也開啟「同桌多機訊號共享」";
+"main.also_enable_same_desk_signal" = "已在對端「%1$@」發現「%2$@」，請在對方設定中也開啟「同區域網路訊號共享」";
 "main.another_mac_is_connected" = "偵測到另一台 Mac 正連接此裝置";
 "main.auto_lock_on_leave" = "離開桌邊自動鎖屏";
 "main.auto_unlock_mac" = "自動解鎖 Mac";
@@ -110,12 +110,12 @@
 "main.dismiss" = "暫時忽略";
 "main.dismiss_for_now" = "暫時忽略本次提醒";
 "main.e_g_iphone_15_pro" = "如 iPhone 15 Pro";
-"main.enable_desk_sync" = "開啟同桌協作";
+"main.enable_desk_sync" = "開啟區域網路協作";
 "main.farther" = "較遠（更易解鎖）";
 "main.farther_2" = "走遠才鎖";
 "main.hide_60s_signal_chart" = "點擊收起 60 秒訊號曲線";
 "main.hold_still_sampling_away_spot" = "請原地稍等，正在採集遠端訊號（剩餘 %1$@ 秒）";
-"main.lan_desk_collaboration_active" = "同桌區域網路協作中";
+"main.lan_desk_collaboration_active" = "同區域網路協作中";
 "main.leave_delay" = "離開確認時長";
 "main.lock_screen" = "立即鎖屏";
 "main.lock_threshold" = "鎖屏距離閾值";
@@ -190,7 +190,7 @@
 "settings.downloading_v" = "正在下載 v%1$@（%2$@%）…";
 "settings.encrypted_locally_in_keychain" = "已離線加密存於本機鑰匙圈";
 "settings.for_auto_unlock_only_never" = "僅用於自動解鎖（不會修改系統密碼），離線加密存於本機鑰匙圈";
-"settings.for_macs_on_the_same" = "僅適合同桌多台 Mac：雙方均開啟後自動共享即時訊號（絕不傳輸密碼）";
+"settings.for_macs_on_the_same" = "僅建議近距離多台 Mac 開啟：雙方均開啟後自動共享即時訊號（絕不傳輸密碼）";
 "settings.grant" = "去授權";
 "settings.granted" = "已授權";
 "settings.installing_and_restarting" = "正在替換並重新啟動 Owlock…";
@@ -220,7 +220,7 @@
 "settings.remove_saved_password" = "刪除已儲存的密碼";
 "settings.retry" = "重試";
 "settings.run_pam_install_script_once" = "需執行一次 PAM 安裝腳本";
-"settings.same_desk_signal_sharing" = "同桌多機訊號共享";
+"settings.same_desk_signal_sharing" = "同區域網路訊號共享";
 "settings.save" = "儲存";
 "settings.saved" = "已儲存";
 "settings.shortcuts_automation" = "捷徑自動化連動";
