@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import IOBluetooth
 
 struct SingleModeDevice: Identifiable, Equatable, Codable {
     let id: UUID
@@ -35,6 +36,10 @@ final class SingleModeBLEScanner: NSObject {
     private var peripheralCache: [UUID: CBPeripheral] = [:]
     private var activePeripherals: [UUID: CBPeripheral] = [:]
     private var lastListEmitAt: Date = .distantPast
+    /// 局域网 Bonjour 发现的其他 Mac 主机名（小写）与系统蓝牙缓存中标记为 Computer (Major Class 0x01) 的电脑名，用于从「只看手机/手表」列表中自动排除自定义命名的 Mac
+    private var excludedLanMacNames: Set<String> = []
+    private var cachedBluetoothComputerNames: Set<String> = []
+    private var lastComputerCacheRefreshAt: Date = .distantPast
 
     deinit {
         pruneTimer?.invalidate()
@@ -126,6 +131,31 @@ final class SingleModeBLEScanner: NSObject {
         guard filterPhonesAndWatchesOnly != enabled else { return }
         filterPhonesAndWatchesOnly = enabled
         emitSortedDevices(force: true)
+    }
+
+    func setExcludedLanMacNames(_ names: Set<String>) {
+        guard excludedLanMacNames != names else { return }
+        excludedLanMacNames = names
+        emitSortedDevices(force: true)
+    }
+
+    private func refreshBluetoothComputerNamesIfNeeded() {
+        let now = Date()
+        guard now.timeIntervalSince(lastComputerCacheRefreshAt) >= 30.0 else { return }
+        lastComputerCacheRefreshAt = now
+
+        var names: Set<String> = []
+        let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+        let recent = (IOBluetoothDevice.recentDevices(32) as? [IOBluetoothDevice]) ?? []
+        for dev in paired + recent {
+            // Bluetooth CoD Major Device Class 0x01 = Computer (Desktop / Laptop / Server)
+            if dev.deviceClassMajor == UInt32(kBluetoothDeviceClassMajorComputer),
+               let rawName = dev.name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !rawName.isEmpty {
+                names.insert(rawName)
+            }
+        }
+        cachedBluetoothComputerNames = names
     }
 
     private func beginScan() {
@@ -439,6 +469,7 @@ final class SingleModeBLEScanner: NSObject {
             return
         }
         lastListEmitAt = now
+        refreshBluetoothComputerNamesIfNeeded()
         // 超过 5 秒未再收到广播即视为已关蓝牙/已离开，立刻从列表移除，并同步清理外设缓存防内存增长
         discoveredMap = discoveredMap.filter { key, value in
             !targetDeviceIds.contains(key) && now.timeIntervalSince(value.lastSeen) <= 5.0
@@ -446,8 +477,14 @@ final class SingleModeBLEScanner: NSObject {
         peripheralCache = peripheralCache.filter { key, _ in
             targetDeviceIds.contains(key) || discoveredMap[key] != nil
         }
+        let excludedComputers = excludedLanMacNames.union(cachedBluetoothComputerNames)
         let list = discoveredMap.values
-            .filter { !filterPhonesAndWatchesOnly || $0.isPhoneOrWatch }
+            .filter { entry in
+                guard filterPhonesAndWatchesOnly else { return true }
+                guard entry.isPhoneOrWatch else { return false }
+                let lowerName = entry.device.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return !excludedComputers.contains(lowerName)
+            }
             .map { $0.device }
             .filter { $0.rssi > -82 && $0.rssi < 0 }
             .sorted { $0.rssi > $1.rssi }

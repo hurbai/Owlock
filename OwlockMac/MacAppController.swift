@@ -519,6 +519,9 @@ final class MacAppController: NSObject, ObservableObject {
                 self.activeLanRelayPeerName = nil
             }
         }
+        lanCoordinator.onPeerHostNamesChanged = { [weak self] names in
+            self?.singleScanner.setExcludedLanMacNames(names)
+        }
         lanCoordinator.onRelayedRSSI = { [weak self] fingerprint, rssi, peerHostName in
             self?.handleLanRelayedRSSI(fingerprint: fingerprint, rssi: rssi, peerHostName: peerHostName)
         }

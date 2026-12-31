@@ -50,6 +50,7 @@ final class MacLanCoordinator {
     // MARK: - Callbacks
 
     var onConflictsChanged: (([ConflictNotice]) -> Void)?
+    var onPeerHostNamesChanged: ((Set<String>) -> Void)?
     var onRelayedRSSI: ((String, Int, String) -> Void)?
     var onRelayedLost: ((String, String) -> Void)?
     var onDiagnosticEvent: ((String, [String], Bool) -> Void)?
@@ -70,8 +71,10 @@ final class MacLanCoordinator {
     private var browser: NWBrowser?
 
     private var peers: [String: PeerInfo] = [:]
+    private var lastPeerHostNames: Set<String> = []
     private var lastConflicts: [ConflictNotice] = []
     private var loggedConflictSignatures: Set<String> = []
+    private var lastRelayConnectedLogAt: [String: Date] = [:]
 
     // 作为信号提供方（Server）：记录订阅本机信号的同桌对端
     private final class IncomingSubscriber {
@@ -219,6 +222,10 @@ final class MacLanCoordinator {
         listener?.cancel()
         listener = nil
         peers.removeAll()
+        if !lastPeerHostNames.isEmpty {
+            lastPeerHostNames = []
+            onPeerHostNamesChanged?([])
+        }
         lastPublishedTXTSignature = ""
         if !lastConflicts.isEmpty {
             lastConflicts = []
@@ -348,6 +355,11 @@ final class MacLanCoordinator {
 
         if nextPeers != peers {
             peers = nextPeers
+            let hostNames = Set(nextPeers.values.map { $0.hostName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+            if hostNames != lastPeerHostNames {
+                lastPeerHostNames = hostNames
+                onPeerHostNamesChanged?(hostNames)
+            }
             recomputeConflictsAndRelay()
         }
     }
@@ -562,7 +574,11 @@ final class MacLanCoordinator {
                     current.isReady = true
                     self.sendSubscribePacket(to: current)
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
-                    self.onDiagnosticEvent?("log.lan.relay_connected", [peerHostName], false)
+                    let now = Date()
+                    if self.lastRelayConnectedLogAt[peerId].map({ now.timeIntervalSince($0) >= 300.0 }) ?? true {
+                        self.lastRelayConnectedLogAt[peerId] = now
+                        self.onDiagnosticEvent?("log.lan.relay_connected", [peerHostName], false)
+                    }
                     self.recomputeConflictsAndRelay()
                 case .failed, .cancelled:
                     current.isReady = false

@@ -33,7 +33,7 @@
 "log.keychain.reowned" = "已完成新版鑰匙圈嚴格歸屬交接，後續鎖屏自動解鎖無需再次驗證";
 "log.lan.peer_bound" = "區域網路偵測：%1$@ 也綁定了「%2$@」";
 "log.lan.peer_connected" = "區域網路偵測：%1$@ 正連接「%2$@」，兩台 Mac 同時綁定同一裝置可能互相搶佔藍牙";
-"log.lan.relay_connected" = "已與同區域網路裝置「%1$@」建立即時藍牙訊號協作";
+"log.lan.relay_connected" = "已與同區域網路裝置「%1$@」建立即時訊號共享";
 "log.lan.relay_enabled" = "已開啟同區域網路多機訊號共享（Bonjour 協作）";
 "log.lock.all_keys_gone" = "所有鑰匙已離開且鍵鼠已閒置，已自動鎖屏";
 "log.lock.deferred_audio" = "偵測到正在播放音訊，暫緩自動鎖屏";
@@ -110,12 +110,12 @@
 "main.dismiss" = "暫時忽略";
 "main.dismiss_for_now" = "暫時忽略本次提醒";
 "main.e_g_iphone_15_pro" = "如 iPhone 15 Pro";
-"main.enable_desk_sync" = "開啟區域網路協作";
+"main.enable_desk_sync" = "開啟區域網路共享";
 "main.farther" = "較遠（更易解鎖）";
 "main.farther_2" = "走遠才鎖";
 "main.hide_60s_signal_chart" = "點擊收起 60 秒訊號曲線";
 "main.hold_still_sampling_away_spot" = "請原地稍等，正在採集遠端訊號（剩餘 %1$@ 秒）";
-"main.lan_desk_collaboration_active" = "同區域網路協作中";
+"main.lan_desk_collaboration_active" = "同區域網路共享中";
 "main.leave_delay" = "離開確認時長";
 "main.lock_screen" = "立即鎖屏";
 "main.lock_threshold" = "鎖屏距離閾值";

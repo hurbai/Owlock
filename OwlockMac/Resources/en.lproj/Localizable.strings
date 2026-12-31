@@ -33,7 +33,7 @@
 "log.keychain.reowned" = "Keychain ownership transferred to new version; future lock-screen unlocks require no prompt";
 "log.lan.peer_bound" = "LAN: %1$@ also bound \"%2$@\"";
 "log.lan.peer_connected" = "LAN: %1$@ is connected to \"%2$@\" (binding same device on multiple Macs may contend)";
-"log.lan.relay_connected" = "Connected to LAN peer \"%1$@\" for live BLE signal sharing";
+"log.lan.relay_connected" = "Connected to LAN peer \"%1$@\" for live signal sharing";
 "log.lan.relay_enabled" = "Enabled LAN multi-Mac signal sharing (Bonjour)";
 "log.lock.all_keys_gone" = "All keys away and input idle: auto-locked";
 "log.lock.deferred_audio" = "Audio output active: auto-lock deferred";
@@ -110,12 +110,12 @@
 "main.dismiss" = "Dismiss";
 "main.dismiss_for_now" = "Dismiss for now";
 "main.e_g_iphone_15_pro" = "e.g. iPhone 15 Pro";
-"main.enable_desk_sync" = "Enable LAN Sync";
+"main.enable_desk_sync" = "Enable LAN Sharing";
 "main.farther" = "Farther";
 "main.farther_2" = "Farther";
 "main.hide_60s_signal_chart" = "Hide 60s signal chart";
 "main.hold_still_sampling_away_spot" = "Hold still, sampling away spot (%1$@s)...";
-"main.lan_desk_collaboration_active" = "LAN Collaboration Active";
+"main.lan_desk_collaboration_active" = "LAN Sharing Active";
 "main.leave_delay" = "Leave Delay";
 "main.lock_screen" = "Lock Screen";
 "main.lock_threshold" = "Lock Threshold";
