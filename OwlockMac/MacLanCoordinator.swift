@@ -53,11 +53,21 @@ final class MacLanCoordinator {
     var onPeerHostNamesChanged: ((Set<String>) -> Void)?
     var onRelayedRSSI: ((String, Int, String, String) -> Void)?
     var onRelayedLost: ((String, String) -> Void)?
+    var onPeerYieldedBLE: ((String, String) -> Void)?
     var onDiagnosticEvent: ((String, [String], Bool) -> Void)?
 
-    /// 确定性主从仲裁：若两台 Mac 同时意外连上同一台 iPhone，instanceId 较大者主动让渡蓝牙给较小者，避免双双互抢也杜绝互相谦让
-    func shouldYieldBLE(toPeerId peerId: String) -> Bool {
-        instanceId > peerId
+    /// 就近择优 + 确定性主从仲裁：
+    /// 若双方同时连上同一设备，优先由真实信号更强（高 >= 4 dB）的一方持有主蓝牙；信号相近（±3 dB 内）时按稳定 instanceId 仲裁，杜绝乒乓来回切换。
+    func shouldYieldBLE(localRSSI: Int?, peerRSSI: Int, toPeerId peerId: String) -> Bool {
+        if let localRSSI {
+            if peerRSSI >= localRSSI + 4 {
+                return true
+            }
+            if localRSSI >= peerRSSI + 4 {
+                return false
+            }
+        }
+        return instanceId > peerId
     }
 
     // MARK: - Configuration & State
@@ -216,6 +226,19 @@ final class MacLanCoordinator {
         guard !matching.isEmpty else { return }
 
         let payload = "{\"type\":\"lost\",\"fp\":\"\(fingerprint)\"}\n"
+        guard let data = payload.data(using: .utf8) else { return }
+        for sub in matching {
+            sub.connection.send(content: data, completion: .idempotent)
+        }
+    }
+
+    /// 主机信号持续变弱时主动让贤：通知已订阅的同局域网对端立刻尝试就近接管蓝牙
+    func publishLocalKeyYield(fingerprint: String) {
+        guard discoveryEnabled, relayEnabled, !incomingSubscribers.isEmpty else { return }
+        let matching = incomingSubscribers.values.filter { $0.subscribedKeys.contains(fingerprint) }
+        guard !matching.isEmpty else { return }
+
+        let payload = "{\"type\":\"yield\",\"fp\":\"\(fingerprint)\"}\n"
         guard let data = payload.data(using: .utf8) else { return }
         for sub in matching {
             sub.connection.send(content: data, completion: .idempotent)
@@ -735,6 +758,8 @@ final class MacLanCoordinator {
                 onRelayedRSSI?(fp, rssi, sub.peerHostName, sub.peerId)
             } else if type == "lost" {
                 onRelayedLost?(fp, sub.peerHostName)
+            } else if type == "yield" {
+                onPeerYieldedBLE?(fp, sub.peerHostName)
             }
         }
     }

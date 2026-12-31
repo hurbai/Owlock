@@ -307,6 +307,12 @@ final class MacAppController: NSObject, ObservableObject {
         var hasConfirmedDeepDeparture: Bool = false
         var approachAwaySince: Date? = nil
         var consecutiveApproachHits: Int = 0
+        /// 锁屏后本地信号持续极弱（<= min(锁屏线-6, -82)）的起始时刻，用于自动释放远距离弱连接方便跨房间另一台 Mac 秒连
+        var farWeakWhileLockedSince: Date? = nil
+        var hasReleasedWeakThisDeparture: Bool = false
+        /// 同局域网共享模式下，主机本地信号变弱（< 锁屏线-2）的起始时刻，用于持续 3 秒后主动让贤交棒给更近的对端 Mac
+        var weakForLanHandoverSince: Date? = nil
+        var lastLanHandoverAt: Date = .distantPast
     }
 
     private var lastRssiReceivedAt: Date?
@@ -478,6 +484,8 @@ final class MacAppController: NSObject, ObservableObject {
                     state.approachAwaySince = nil
                     state.consecutiveApproachHits = 0
                     state.linkLostAt = nil
+                    state.farWeakWhileLockedSince = nil
+                    state.hasReleasedWeakThisDeparture = false
                     self.singleKeyStates[dev.id] = state
                     if state.isApproachArmed { anyArmed = true }
                 }
@@ -494,6 +502,8 @@ final class MacAppController: NSObject, ObservableObject {
                     self.singleKeyStates[key]?.hasConfirmedDeepDeparture = false
                     self.singleKeyStates[key]?.approachAwaySince = nil
                     self.singleKeyStates[key]?.consecutiveApproachHits = 0
+                    self.singleKeyStates[key]?.farWeakWhileLockedSince = nil
+                    self.singleKeyStates[key]?.hasReleasedWeakThisDeparture = false
                 }
                 // 解锁进入桌面后，必须收到一次“本轮新鲜的实时 RSSI 心跳”才认定设备在桌边
                 self.lastRssiReceivedAt = Date()
@@ -533,6 +543,9 @@ final class MacAppController: NSObject, ObservableObject {
         }
         lanCoordinator.onRelayedLost = { [weak self] fingerprint, peerHostName in
             self?.handleLanRelayedLost(fingerprint: fingerprint, peerHostName: peerHostName)
+        }
+        lanCoordinator.onPeerYieldedBLE = { [weak self] fingerprint, peerHostName in
+            self?.handleLanPeerYieldedBLE(fingerprint: fingerprint, peerHostName: peerHostName)
         }
         lanCoordinator.onDiagnosticEvent = { [weak self] key, args, isWarn in
             self?.logEvent(key: key, category: isWarn ? .warn : .info, args: args)
@@ -976,9 +989,11 @@ final class MacAppController: NSObject, ObservableObject {
         var yieldChanged = false
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
-            let hasFreshLocalBLE = singleKeyStates[dev.id]?.localLastSeenAt.map { now.timeIntervalSince($0) < 4.0 } ?? false
-            // 若本机本地蓝牙已断流，或双方同时连上但按确定性仲裁应由对端持有主蓝牙，则本机主动让渡 cm.connect 并采用对端实时信号
-            if hasFreshLocalBLE && !lanCoordinator.shouldYieldBLE(toPeerId: peerId) {
+            let state = singleKeyStates[dev.id]
+            let hasFreshLocalBLE = state?.localLastSeenAt.map { now.timeIntervalSince($0) < 4.0 } ?? false
+            let localRSSI = hasFreshLocalBLE ? (state?.filteredRSSI ?? state?.rawRSSI) : nil
+            // 若本机本地蓝牙已断流，或双方同时连上但对端明显更近（>= +4 dB）或仲裁由对端持主，则本机主动让渡并采用对端实时信号
+            if hasFreshLocalBLE && !lanCoordinator.shouldYieldBLE(localRSSI: localRSSI, peerRSSI: rssi, toPeerId: peerId) {
                 continue
             }
             if lanYieldedUntil[dev.id] == nil {
@@ -1016,6 +1031,25 @@ final class MacAppController: NSObject, ObservableObject {
         }
         if activeLanRelayPeerName == peerHostName {
             activeLanRelayPeerName = nil
+        }
+    }
+
+    /// 收到同局域网主机「弱信号让贤」信号：立即解除本机让渡并抢连测距，若手机确实挪到了本机附近则自动升格为新主机
+    private func handleLanPeerYieldedBLE(fingerprint: String, peerHostName: String) {
+        guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
+        let now = Date()
+        var resumedIds: [UUID] = []
+        for dev in singleModeDevices {
+            guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
+            if lanYieldedUntil.removeValue(forKey: dev.id) != nil {
+                resumedIds.append(dev.id)
+            }
+        }
+        if !resumedIds.isEmpty {
+            refreshLanYieldedTargets(now: now)
+        }
+        for dev in singleModeDevices where MacLanCoordinator.fingerprint(for: dev.name) == fingerprint {
+            singleScanner.recoverTarget(id: dev.id, forceReconnect: true)
         }
     }
 
@@ -1262,6 +1296,7 @@ final class MacAppController: NSObject, ObservableObject {
         state.rawRSSI = rawRSSI
         state.filteredRSSI = filteredRSSI
         state.lastSeenAt = now
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
         if !isLanRelay {
             state.localLastSeenAt = now
             if activeLanRelayPeerName != nil {
@@ -1273,14 +1308,54 @@ final class MacAppController: NSObject, ObservableObject {
                     syncLanCoordinatorKeys(now: now)
                 }
                 lanCoordinator.publishLocalRSSI(fingerprint: fp, rssi: filteredRSSI)
+
+                // 同局域网共享主机「弱信号主动让贤」：
+                // 仅当存在同局域网共享对端、且主机自身信号持续 3 秒弱于 (锁屏线 - 2 dB) 时，短暂让出蓝牙 4 秒给对端就近接管（15 秒冷却防乒乓）
+                let hasSharedPeer = lanConflictDetectionEnabled
+                    && lanSignalRelayEnabled
+                    && lanConflicts.contains(where: { $0.peerRelayEnabled })
+                if hasSharedPeer && Double(filteredRSSI) < lockRssiThreshold - 2.0 {
+                    if let since = state.weakForLanHandoverSince {
+                        if now.timeIntervalSince(since) >= 3.0 && now.timeIntervalSince(state.lastLanHandoverAt) >= 15.0 {
+                            state.weakForLanHandoverSince = nil
+                            state.lastLanHandoverAt = now
+                            lanCoordinator.publishLocalKeyYield(fingerprint: fp)
+                            lanYieldedUntil[deviceId] = now.addingTimeInterval(4.0)
+                            refreshLanYieldedTargets(now: now)
+                        }
+                    } else {
+                        state.weakForLanHandoverSince = now
+                    }
+                } else {
+                    state.weakForLanHandoverSince = nil
+                }
+            }
+
+            // 锁屏后跨房间远距离弱信号主动放手（仅本次离开触发 1 次，避免单机反复断连）：
+            // 当已锁屏且本地信号持续 5 秒 <= min(锁屏线 - 6, -82 dBm) 时，主动断开弱连接让另一房间的 Mac 秒速就近接管
+            let farReleaseThreshold = min(lockRssiThreshold - 6.0, -82.0)
+            if lockedNow && Double(filteredRSSI) <= farReleaseThreshold {
+                if !state.hasReleasedWeakThisDeparture {
+                    if let since = state.farWeakWhileLockedSince {
+                        if now.timeIntervalSince(since) >= 5.0 {
+                            state.hasReleasedWeakThisDeparture = true
+                            state.farWeakWhileLockedSince = nil
+                            singleKeyStates[deviceId] = state
+                            singleScanner.releaseWeakConnectionForHandover(id: deviceId, reconnectDelay: 4.0)
+                        }
+                    } else {
+                        state.farWeakWhileLockedSince = now
+                    }
+                }
+            } else if Double(filteredRSSI) >= lockRssiThreshold {
+                state.farWeakWhileLockedSince = nil
+                state.hasReleasedWeakThisDeparture = false
             }
         }
         state.lastRecoveryAttemptAt = .distantPast
         if state.linkLostAt != nil, Double(max(rawRSSI, filteredRSSI)) >= lockRssiThreshold {
             state.linkLostAt = nil
         }
-
-        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
 
         // 功能 1：走近趋势快测 —— 锁屏待解锁状态下若信号相对上一包快速回升 >= 6 dB（但尚未触达解锁线），
         // 0.5 秒后主动补测一次 readRSSI()，不必苦等完整周期，压短揣兜/快步回桌解锁延迟

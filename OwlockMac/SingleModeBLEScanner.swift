@@ -370,6 +370,14 @@ final class SingleModeBLEScanner: NSObject {
         connectToTargetIfPossible(id: id)
     }
 
+    /// 锁屏且信号持续极弱时主动释放远距离 GATT 连接，给另一房间/桌边的其他 Mac 让出就近建连窗口（随后按较慢周期轻探，避免单机回桌失联）
+    func releaseWeakConnectionForHandover(id: UUID, reconnectDelay: TimeInterval = 4.0) {
+        guard isActive, targetDeviceIds.contains(id), !lanYieldedTargetIds.contains(id) else { return }
+        disconnectPeripheral(id: id)
+        beginScan()
+        scheduleReconnect(id: id, delay: reconnectDelay)
+    }
+
     private func disconnectPeripheral(id: UUID) {
         reconnectTimers[id]?.invalidate()
         reconnectTimers.removeValue(forKey: id)
