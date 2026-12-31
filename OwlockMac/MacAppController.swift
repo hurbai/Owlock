@@ -1165,7 +1165,10 @@ final class MacAppController: NSObject, ObservableObject {
                 currentRSSI = best
             }
         } else {
-            let silenceLimit = max(autoLockDelaySeconds + 10.0, 15.0)
+            let hasActiveRelayPeer = lanConflictDetectionEnabled
+                && lanSignalRelayEnabled
+                && lanConflicts.contains(where: { $0.peerRelayEnabled && $0.peerHoldingActiveBLE })
+            let silenceLimit = max(autoLockDelaySeconds + 10.0, 15.0) + (hasActiveRelayPeer ? 5.0 : 0.0)
             // 亮屏预警自救：在触达 15 秒判离锁屏前（静默 >= 6.5 秒即介入），主动解除卡死的 .connecting/假在线并刷新扫描，
             // 留出 8+ 秒窗口抢回信号，彻底避免两台 Mac 同绑一台 iPhone 时偶发断流误锁屏
             for dev in singleModeDevices {

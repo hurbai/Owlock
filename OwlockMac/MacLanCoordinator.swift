@@ -379,12 +379,14 @@ final class MacLanCoordinator {
             let peerActiveOverlap = overlap.intersection(peer.connectedKeys)
             let peerHolding = !peerActiveOverlap.isEmpty
 
-            let shouldSubscribe = relayEnabled && peer.relayEnabled && peerHolding
+            // 只要双方均已开启同局域网信号共享且绑定同一设备，即预先保持轻量长连接待命（空闲 0 流量），
+            // 避免蓝牙在两台 Mac 间切换时临时建连慢 10+ 秒撞上 15 秒离桌锁屏线导致“误锁后秒解”
+            let shouldSubscribe = relayEnabled && peer.relayEnabled
             if shouldSubscribe {
                 desiredSubscriptions[peer.id] = (peer, overlap)
             }
 
-            let isRelaying = shouldSubscribe && (outgoingSubscriptions[peer.id]?.isReady == true)
+            let isRelaying = shouldSubscribe && peerHolding && (outgoingSubscriptions[peer.id]?.isReady == true)
             let notice = ConflictNotice(
                 peerId: peer.id,
                 peerHostName: peer.hostName,
@@ -417,7 +419,7 @@ final class MacLanCoordinator {
                 deviceNames: n.deviceNames,
                 peerHoldingActiveBLE: n.peerHoldingActiveBLE,
                 peerRelayEnabled: n.peerRelayEnabled,
-                isActivelyRelaying: desiredSubscriptions[n.peerId] != nil && (outgoingSubscriptions[n.peerId]?.isReady == true)
+                isActivelyRelaying: desiredSubscriptions[n.peerId] != nil && n.peerHoldingActiveBLE && (outgoingSubscriptions[n.peerId]?.isReady == true)
             )
         }
 
