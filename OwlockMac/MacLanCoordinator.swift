@@ -52,7 +52,7 @@ final class MacLanCoordinator {
     var onConflictsChanged: (([ConflictNotice]) -> Void)?
     var onRelayedRSSI: ((String, Int, String) -> Void)?
     var onRelayedLost: ((String, String) -> Void)?
-    var onDiagnosticLog: ((String) -> Void)?
+    var onDiagnosticEvent: ((String, [String], Bool) -> Void)?
 
     // MARK: - Configuration & State
 
@@ -387,9 +387,9 @@ final class MacLanCoordinator {
                 loggedConflictSignatures.insert(notice.signature)
                 let joined = matchedNames.joined(separator: "、")
                 if peerHolding {
-                    onDiagnosticLog?("局域网检测：\(peer.hostName) 正连接「\(joined)」，两台 Mac 同时绑定同一设备可能互相抢占蓝牙")
+                    onDiagnosticEvent?("log.lan.peer_connected", [peer.hostName, joined], true)
                 } else {
-                    onDiagnosticLog?("局域网检测：\(peer.hostName) 也绑定了「\(joined)」")
+                    onDiagnosticEvent?("log.lan.peer_bound", [peer.hostName, joined], false)
                 }
             }
         }
@@ -562,7 +562,7 @@ final class MacLanCoordinator {
                     current.isReady = true
                     self.sendSubscribePacket(to: current)
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
-                    self.onDiagnosticLog?("已与局域网同桌设备「\(peerHostName)」建立实时蓝牙信号协作")
+                    self.onDiagnosticEvent?("log.lan.relay_connected", [peerHostName], false)
                     self.recomputeConflictsAndRelay()
                 case .failed, .cancelled:
                     current.isReady = false

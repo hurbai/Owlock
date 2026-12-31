@@ -84,7 +84,7 @@ final class MacUpdateManager: NSObject, ObservableObject {
         }
     }
 
-    var onDiagnosticLog: ((String) -> Void)?
+    var onDiagnosticEvent: ((String, [String], Bool) -> Void)?
     var onPrepareForRestart: (() -> Void)?
 
     private var activeDownloadTask: URLSessionDownloadTask?
@@ -192,7 +192,7 @@ final class MacUpdateManager: NSObject, ObservableObject {
 
         guard let url = Self.resolveLatestReleaseURL() else {
             if !silent {
-                state = .failed(language.t("更新地址无效", "更新網址無效", "Invalid update URL"))
+                state = .failed(language.s("update.invalid_update_url"))
             }
             return
         }
@@ -204,7 +204,7 @@ final class MacUpdateManager: NSObject, ObservableObject {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw UpdateError.network(language.t("服务器返回无效响应", "伺服器回傳無效回應", "Invalid server response"))
+                throw UpdateError.network(language.s("update.invalid_server_response"))
             }
 
             let now = Date()
@@ -215,24 +215,16 @@ final class MacUpdateManager: NSObject, ObservableObject {
                 if !silent {
                     showUpToDateTemporarily(version: currentVersion)
                 }
-                onDiagnosticLog?("检查更新：仓库尚未发布正式 Release（当前 v\(currentVersion)）")
+                onDiagnosticEvent?("log.update.no_release", [currentVersion], false)
                 return
             }
 
             if http.statusCode == 403 {
-                throw UpdateError.network(language.t(
-                    "GitHub API 请求受限，请稍后再试",
-                    "GitHub API 請求受限，請稍後再試",
-                    "GitHub API rate limit reached, try again later"
-                ))
+                throw UpdateError.network(language.s("update.github_api_rate_limit_reached"))
             }
 
             guard (200...299).contains(http.statusCode) else {
-                throw UpdateError.network(language.t(
-                    "检查更新失败（HTTP \(http.statusCode)）",
-                    "檢查更新失敗（HTTP \(http.statusCode)）",
-                    "Update check failed (HTTP \(http.statusCode))"
-                ))
+                throw UpdateError.network(language.f("update.update_check_failed_http", String(describing: http.statusCode)))
             }
 
             let dto = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
@@ -245,12 +237,12 @@ final class MacUpdateManager: NSObject, ObservableObject {
                     dismissedBannerVersion = nil
                 }
                 state = .available(release)
-                onDiagnosticLog?("发现新版本：v\(release.version)（当前 v\(currentVersion)）")
+                onDiagnosticEvent?("log.update.found", [release.version, currentVersion], false)
             } else {
                 if !silent {
                     showUpToDateTemporarily(version: release.version)
                 }
-                onDiagnosticLog?("检查更新：已是最新版本（当前 v\(currentVersion)，线上 v\(release.version)）")
+                onDiagnosticEvent?("log.update.up_to_date", [currentVersion, release.version], false)
             }
         } catch {
             if !silent {
@@ -258,15 +250,11 @@ final class MacUpdateManager: NSObject, ObservableObject {
                 if let updateErr = error as? UpdateError {
                     message = updateErr.localizedDescription
                 } else {
-                    message = language.t(
-                        "网络请求失败：\(error.localizedDescription)",
-                        "網路請求失敗：\(error.localizedDescription)",
-                        "Network error: \(error.localizedDescription)"
-                    )
+                    message = language.f("update.network_error", String(describing: error.localizedDescription))
                 }
                 state = .failed(message)
             }
-            onDiagnosticLog?("检查更新失败：\(error.localizedDescription)")
+            onDiagnosticEvent?("log.update.check_failed", [error.localizedDescription], true)
         }
     }
 
@@ -294,7 +282,7 @@ final class MacUpdateManager: NSObject, ObservableObject {
 
             // 1. 下载更新包（带进度）
             state = .downloading(progress: 0, release: release)
-            onDiagnosticLog?("开始下载更新包：\(asset.name)")
+            onDiagnosticEvent?("log.update.downloading", [asset.name], false)
             let downloadedTempURL = try await downloadAsset(asset, release: release)
             let localPackageURL = workDir.appendingPathComponent(asset.name)
             try FileManager.default.moveItem(at: downloadedTempURL, to: localPackageURL)
@@ -307,13 +295,9 @@ final class MacUpdateManager: NSObject, ObservableObject {
                     try Self.sha256Hex(of: localPackageURL)
                 }.value
                 guard actualSHA.lowercased() == expectedSHA.lowercased() else {
-                    throw UpdateError.verificationFailed(language.t(
-                        "安装包 SHA-256 校验不匹配，已中止更新",
-                        "安裝包 SHA-256 校驗不符，已中止更新",
-                        "Package SHA-256 checksum mismatch"
-                    ))
+                    throw UpdateError.verificationFailed(language.s("update.package_sha_256_checksum_mismatch"))
                 }
-                onDiagnosticLog?("更新包 SHA-256 校验通过")
+                onDiagnosticEvent?("log.update.sha_ok", [], false)
             }
 
             let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
@@ -323,20 +307,27 @@ final class MacUpdateManager: NSObject, ObservableObject {
 
             guard let bundle = Bundle(url: extractedAppURL),
                   bundle.bundleIdentifier == Self.expectedBundleIdentifier else {
-                throw UpdateError.verificationFailed(language.t(
-                    "更新包 Bundle ID 校验失败，已拒绝安装",
-                    "更新包 Bundle ID 校驗失敗，已拒絕安裝",
-                    "Invalid app bundle identifier in update package"
-                ))
+                throw UpdateError.verificationFailed(language.s("update.invalid_app_bundle_identifier_in"))
             }
 
             // 3. 确保本机 20 年自签名证书已就绪（优先使用独立签名钥匙串，免 codesign 密码弹窗），并重签新版 App
             state = .signing(release)
             try await Task.detached(priority: .userInitiated) {
                 let signer = try Self.ensureLocalSignerIdentity()
-                try Self.resignAppBundle(at: extractedAppURL, identity: signer.sha1, keychainPath: signer.keychainPath)
+                do {
+                    try Self.resignAppBundle(at: extractedAppURL, identity: signer.sha1, keychainPath: signer.keychainPath)
+                } catch {
+                    // 若旧版/Intel macOS 上钥匙串条目丢失或损坏，自动重建本机签名钥匙串并重试一次
+                    let desc = error.localizedDescription.lowercased()
+                    if desc.contains("could not be found in the keychain") || desc.contains("errsecitemnotfound") {
+                        let rebuilt = try Self.ensureLocalSignerIdentity(forceRecreate: true)
+                        try Self.resignAppBundle(at: extractedAppURL, identity: rebuilt.sha1, keychainPath: rebuilt.keychainPath)
+                    } else {
+                        throw error
+                    }
+                }
             }.value
-            onDiagnosticLog?("新版 Owlock 已使用本机固定证书（\(Self.localSignerName)）完成签名")
+            onDiagnosticEvent?("log.update.signed", [Self.localSignerName], false)
 
             // 4. 原子替换目标 Owlock.app 并重启
             state = .installing(release)
@@ -347,7 +338,7 @@ final class MacUpdateManager: NSObject, ObservableObject {
                 workDir: workDir
             )
             keepWorkDirForSwapScript = true
-            onDiagnosticLog?("更新已就绪，正在替换并重启到 v\(release.version)…")
+            onDiagnosticEvent?("log.update.restarting", [release.version], false)
 
             onPrepareForRestart?()
             // 稍作缓冲确保日志落盘与子进程独立运行，随后优雅退出让替换脚本接管重启
@@ -355,11 +346,11 @@ final class MacUpdateManager: NSObject, ObservableObject {
             NSApplication.shared.terminate(nil)
         } catch is CancellationError {
             state = .available(release)
-            onDiagnosticLog?("已取消下载更新")
+            onDiagnosticEvent?("log.update.cancelled", [], false)
         } catch {
             let msg = error.localizedDescription
             state = .failed(msg)
-            onDiagnosticLog?("更新失败：\(msg)")
+            onDiagnosticEvent?("log.update.failed", [msg], true)
         }
     }
 
@@ -838,8 +829,8 @@ extension MacUpdateManager {
     /// 同时通过原生 `SecTrustSettingsSetTrustSettings(..., .admin, ...)` 设为系统信任（`anchor trusted = 0`），
     /// 确保 root `tccd`（辅助功能）、蓝牙权限与钥匙串开机密码在后续历次更新中 100% 持久保留。
     @discardableResult
-    nonisolated static func ensureLocalSignerIdentity() throws -> LocalSignerIdentity {
-        if let existing = findTrustedLocalSignerIdentity() {
+    nonisolated static func ensureLocalSignerIdentity(forceRecreate: Bool = false) throws -> LocalSignerIdentity {
+        if !forceRecreate, let existing = findTrustedLocalSignerIdentity() {
             return existing
         }
 
@@ -984,8 +975,38 @@ extension MacUpdateManager {
         try ensureLocalSignerIdentity().sha1
     }
 
+    /// 临时将独立签名钥匙串加入用户钥匙串搜索列表并在结束时还原：
+    /// 修复 macOS 14/15（尤其是 Intel 机型）上 `codesign --keychain <customPath>` 报错
+    /// `The specified item could not be found in the keychain` 的系统缺陷，同时不污染用户「钥匙串访问」侧栏。
+    private nonisolated static func withKeychainInUserSearchList<T>(_ keychainPath: String?, _ body: () throws -> T) throws -> T {
+        guard let keychainPath, !keychainPath.isEmpty else {
+            return try body()
+        }
+        let listRes = try? runProcess("/usr/bin/security", ["list-keychains", "-d", "user"])
+        let existing: [String] = (listRes?.status == 0 ? listRes?.stdout : nil)?
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\""))) }
+            .filter { !$0.isEmpty } ?? []
+
+        let alreadyListed = existing.contains(keychainPath)
+        if !alreadyListed && !existing.isEmpty {
+            _ = try? runProcess("/usr/bin/security", ["list-keychains", "-d", "user", "-s"] + existing + [keychainPath])
+        }
+        defer {
+            if !alreadyListed && !existing.isEmpty {
+                _ = try? runProcess("/usr/bin/security", ["list-keychains", "-d", "user", "-s"] + existing)
+            }
+        }
+        return try body()
+    }
+
     nonisolated static func resignAppBundle(at appURL: URL, identity: String, keychainPath: String? = nil) throws {
         _ = try? runProcess("/usr/bin/xattr", ["-cr", appURL.path])
+
+        // 若使用独立签名钥匙串，在签名瞬间再次确保其已解锁，避免休眠或系统自动锁定后 codesign 找不到私钥
+        if let keychainPath, keychainPath == dedicatedKeychainPath {
+            _ = unlockDedicatedKeychainIfPresent()
+        }
 
         let tmpEnt = FileManager.default.temporaryDirectory
             .appendingPathComponent("owlock-ent-\(UUID().uuidString).plist")
@@ -1009,18 +1030,41 @@ extension MacUpdateManager {
         }
         try entitlementsXML.write(to: tmpEnt, atomically: true, encoding: .utf8)
 
-        var signArgs = [
-            "--force", "--deep",
-            "--options", "runtime",
-            "--timestamp=none",
-            "--entitlements", tmpEnt.path
-        ]
-        if let keychainPath {
-            signArgs += ["--keychain", keychainPath]
-        }
-        signArgs += ["--sign", identity, appURL.path]
+        let sign: (status: Int32, stdout: String, stderr: String) = try withKeychainInUserSearchList(keychainPath) {
+            var signArgs = [
+                "--force", "--deep",
+                "--options", "runtime",
+                "--timestamp=none",
+                "--entitlements", tmpEnt.path
+            ]
+            if let keychainPath {
+                signArgs += ["--keychain", keychainPath]
+            }
+            signArgs += ["--sign", identity, appURL.path]
 
-        let sign = try runProcess("/usr/bin/codesign", signArgs)
+            let primary = try runProcess("/usr/bin/codesign", signArgs)
+            if primary.status == 0 {
+                return primary
+            }
+            // 兼容部分 macOS 版本：若按 40 位 SHA-1 失败但位于独立签名钥匙串中，尝试按证书名称再签一次
+            if let keychainPath,
+               primary.stderr.lowercased().contains("could not be found in the keychain") {
+                let retryArgs = [
+                    "--force", "--deep",
+                    "--options", "runtime",
+                    "--timestamp=none",
+                    "--entitlements", tmpEnt.path,
+                    "--keychain", keychainPath,
+                    "--sign", localSignerName,
+                    appURL.path
+                ]
+                let retry = try runProcess("/usr/bin/codesign", retryArgs)
+                if retry.status == 0 {
+                    return retry
+                }
+            }
+            return primary
+        }
         guard sign.status == 0 else {
             throw UpdateError.signingFailed("使用本地证书签名失败：\(sign.stderr)")
         }
@@ -1109,18 +1153,10 @@ extension MacUpdateManager {
             let alert = NSAlert()
             alert.alertStyle = .informational
             alert.icon = NSApp.applicationIconImage
-            alert.messageText = lang.t(
-                "首次启动初始化",
-                "首次啟動初始化",
-                "First-Launch Setup"
-            )
-            alert.informativeText = lang.t(
-                "即将为您配置本机专属更新签名证书（仅需验证一次系统密码）。\n\n完成后，您接下来授予的蓝牙与辅助功能权限将在今后所有版本升级中自动保留，无需每次重新设置系统权限。",
-                "即將為您設定本機專屬更新簽章憑證（僅需驗證一次系統密碼）。\n\n完成後，您接下來授予的藍牙與輔助使用權限將在今後所有版本升級中自動保留，無需每次重新設定系統權限。",
-                "Owlock will set up a local signing certificate (requires your macOS password once).\n\nYour Bluetooth and Accessibility permissions will then persist automatically across all future updates."
-            )
-            alert.addButton(withTitle: lang.t("继续", "繼續", "Continue"))
-            alert.addButton(withTitle: lang.t("暂不", "暫不", "Skip for Now"))
+            alert.messageText = lang.s("update.first_launch_setup")
+            alert.informativeText = lang.s("update.owlock_will_set_up_a")
+            alert.addButton(withTitle: lang.s("update.continue"))
+            alert.addButton(withTitle: lang.s("update.skip_for_now"))
 
             let response = alert.runModal()
             if response != .alertFirstButtonReturn {

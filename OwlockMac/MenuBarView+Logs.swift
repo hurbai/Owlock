@@ -12,7 +12,7 @@ extension MenuBarView {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 10.5, weight: .semibold))
-                    Text(lang.t("返回", "返回", "Back"))
+                    Text(lang.s("logs.back"))
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(uiBlue)
@@ -23,11 +23,11 @@ extension MenuBarView {
             Spacer()
 
             HStack(spacing: 2) {
-                logFilterPill(title: lang.t("关键记录", "關鍵記錄", "Key"), selected: logKeyOnly) {
+                logFilterPill(title: lang.s("logs.key"), selected: logKeyOnly) {
                     logKeyOnly = true
                     reloadLogs()
                 }
-                logFilterPill(title: lang.t("最近全部", "最近全部", "All"), selected: !logKeyOnly) {
+                logFilterPill(title: lang.s("logs.all"), selected: !logKeyOnly) {
                     logKeyOnly = false
                     reloadLogs()
                 }
@@ -66,11 +66,7 @@ extension MenuBarView {
                 Image(systemName: "bolt.shield.fill")
                     .font(.system(size: 10.5))
                     .foregroundStyle(uiGreen)
-                Text(lang.t(
-                    "已解锁 \(stats.totalUnlocks) 次 · 首轮命中 \(stats.firstRoundHitRate)% · sudo \(stats.sudoUnlocks) 次",
-                    "已解鎖 \(stats.totalUnlocks) 次 · 首輪命中 \(stats.firstRoundHitRate)% · sudo \(stats.sudoUnlocks) 次",
-                    "\(stats.totalUnlocks) unlocks · \(stats.firstRoundHitRate)% 1st · \(stats.sudoUnlocks) sudo"
-                ))
+                Text(lang.f("logs.unlocks_1st_sudo", String(describing: stats.totalUnlocks), String(describing: stats.firstRoundHitRate), String(describing: stats.sudoUnlocks)))
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -86,19 +82,22 @@ extension MenuBarView {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .help(lang.t("清零统计（全部数据仅存于本机）", "歸零統計（全部資料僅存於本機）", "Reset stats (stored locally only)"))
+                .help(lang.s("logs.reset_stats_stored_locally_only"))
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: controller.appLanguage) { _, _ in
+            reloadLogs()
+        }
         .background(Color.primary.opacity(0.045))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75)
         )
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .help(lang.t("全部数据仅存于本机", "全部資料僅存於本機", "All stats stored locally on this Mac"))
+        .help(lang.s("logs.all_stats_stored_locally_on"))
     }
 
     var logsCard: some View {
@@ -108,7 +107,7 @@ extension MenuBarView {
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.system(size: 20))
                         .foregroundStyle(.tertiary)
-                    Text(lang.t("暂无运行记录", "暫無執行記錄", "No recent events"))
+                    Text(lang.s("logs.no_recent_events"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -155,28 +154,28 @@ extension MenuBarView {
         HStack(spacing: 6) {
             FooterIconButton(
                 systemName: "chevron.left",
-                tooltip: lang.t("返回主面板", "返回主面板", "Back")
+                tooltip: lang.s("logs.back_2")
             ) {
                 currentPage = .main
             }
 
             FooterIconButton(
                 systemName: "arrow.clockwise",
-                tooltip: lang.t("刷新日志", "重新整理日誌", "Refresh")
+                tooltip: lang.s("logs.refresh")
             ) {
                 reloadLogs()
             }
 
             FooterIconButton(
                 systemName: "folder",
-                tooltip: lang.t("打开原日志文件", "打開原日誌檔案", "Open Raw Log File")
+                tooltip: lang.s("logs.open_raw_log_file")
             ) {
                 controller.openLogFile()
             }
 
             FooterIconButton(
                 systemName: "trash",
-                tooltip: lang.t("清空日志", "清空日誌", "Clear Logs")
+                tooltip: lang.s("logs.clear_logs")
             ) {
                 controller.clearLogFile()
                 recentLogs = []
@@ -186,7 +185,7 @@ extension MenuBarView {
 
             FooterIconButton(
                 systemName: "power",
-                tooltip: lang.t("退出 Owlock", "結束 Owlock", "Quit Owlock")
+                tooltip: lang.s("logs.quit_owlock")
             ) {
                 NSApplication.shared.terminate(nil)
             }

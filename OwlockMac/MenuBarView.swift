@@ -206,8 +206,8 @@ struct MenuBarView: View {
                         .buttonStyle(.plain)
                         .fixedSize()
                         .help(showSignalChart
-                              ? lang.t("点击收起 60 秒信号曲线", "點擊收起 60 秒訊號曲線", "Hide 60s signal chart")
-                              : lang.t("点击展开 60 秒信号曲线", "點擊展開 60 秒訊號曲線", "Show 60s signal chart"))
+                              ? lang.s("main.hide_60s_signal_chart")
+                              : lang.s("main.show_60s_signal_chart"))
                     }
                     pauseControlButton
                 }
@@ -236,14 +236,14 @@ struct MenuBarView: View {
                     .compositingGroup()
             }
             .buttonStyle(.plain)
-            .help(lang.t("恢复自动锁屏与解锁", "恢復自動鎖屏與解鎖", "Resume auto-lock & unlock"))
+            .help(lang.s("main.resume_auto_lock_unlock"))
         } else {
             Menu {
-                Button(lang.t("暂停 30 分钟", "暫停 30 分鐘", "Pause 30 min")) { controller.pauseAutomation(minutes: 30) }
-                Button(lang.t("暂停 60 分钟", "暫停 60 分鐘", "Pause 60 min")) { controller.pauseAutomation(minutes: 60) }
+                Button(lang.s("main.pause_30_min")) { controller.pauseAutomation(minutes: 30) }
+                Button(lang.s("main.pause_60_min")) { controller.pauseAutomation(minutes: 60) }
                 Divider()
-                Button(lang.t("直到下次锁屏", "直到下次鎖屏", "Until next lock")) { controller.pauseUntilNextLockScreen() }
-                Button(lang.t("直到手动恢复", "直到手動恢復", "Until resumed")) { controller.pauseAutomation(minutes: nil) }
+                Button(lang.s("main.until_next_lock")) { controller.pauseUntilNextLockScreen() }
+                Button(lang.s("main.until_resumed")) { controller.pauseAutomation(minutes: nil) }
             } label: {
                 Image(systemName: "pause.fill")
                     .font(.system(size: 9.5, weight: .semibold))
@@ -255,7 +255,7 @@ struct MenuBarView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(lang.t("临时暂停自动锁屏与解锁", "暫時暫停自動鎖屏與解鎖", "Temporarily pause"))
+            .help(lang.s("main.temporarily_pause"))
         }
     }
 
@@ -265,7 +265,7 @@ struct MenuBarView: View {
                 .foregroundStyle(uiOrange)
                 .font(.system(size: 14))
             VStack(alignment: .leading, spacing: 1) {
-                Text(lang.t("已暂停感应", "已暫停感應", "Paused"))
+                Text(lang.s("main.paused"))
                     .font(.system(size: 12, weight: .semibold))
                 Text(controller.pauseStatusDetail)
                     .font(.system(size: 10.5))
@@ -275,7 +275,7 @@ struct MenuBarView: View {
             Button {
                 controller.resumeAutomation()
             } label: {
-                Text(lang.t("恢复", "恢復", "Resume"))
+                Text(lang.s("main.resume"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
@@ -330,35 +330,26 @@ struct MenuBarView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 if isRelayActive {
-                    Text(lang.t("同桌局域网协作中", "同桌區域網路協作中", "LAN Desk Collaboration Active"))
+                    Text(lang.s("main.lan_desk_collaboration_active"))
                         .font(.system(size: 11.5, weight: .semibold))
-                    Text(lang.t(
-                        "正与「\(conflict.peerHostName)」共享「\(deviceLabel)」信号",
-                        "正與「\(conflict.peerHostName)」共享「\(deviceLabel)」訊號",
-                        "Sharing \"\(deviceLabel)\" signal with \(conflict.peerHostName)"
-                    ))
+                    Text(lang.f("main.sharing_signal_with", String(describing: conflict.peerHostName), String(describing: deviceLabel)))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(lang.t(
-                        conflict.peerHoldingActiveBLE ? "检测到另一台 Mac 正连接此设备" : "检测到多台 Mac 绑定同一设备",
-                        conflict.peerHoldingActiveBLE ? "偵測到另一台 Mac 正連接此裝置" : "偵測到多台 Mac 綁定同一裝置",
-                        conflict.peerHoldingActiveBLE ? "Another Mac Is Connected" : "Shared Device Detected on LAN"
-                    ))
-                    .font(.system(size: 11.5, weight: .semibold))
+                    if conflict.peerHoldingActiveBLE {
+                        Text(lang.s("main.another_mac_is_connected"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                    } else {
+                        Text(lang.s("main.shared_device_detected_on_lan"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
 
                     Text(waitingPeerRelay
-                         ? lang.t(
-                             "已在对端「\(conflict.peerHostName)」发现「\(deviceLabel)」，请在对方设置中也开启「同桌多机信号共享」",
-                             "已在對端「\(conflict.peerHostName)」發現「\(deviceLabel)」，請在對方設定中也開啟「同桌多機訊號共享」",
-                             "Also enable \"Same-Desk Signal Sharing\" on \(conflict.peerHostName) to collaborate"
-                         )
-                         : lang.t(
-                             "局域网内的「\(conflict.peerHostName)」\(conflict.peerHoldingActiveBLE ? "正连接" : "也绑定了")「\(deviceLabel)」，可能互相抢占蓝牙",
-                             "區域網路內的「\(conflict.peerHostName)」\(conflict.peerHoldingActiveBLE ? "正連接" : "也綁定了")「\(deviceLabel)」，可能互相搶佔藍牙",
-                             "\(conflict.peerHostName) on LAN \(conflict.peerHoldingActiveBLE ? "is connected to" : "also bound") \"\(deviceLabel)\""
-                         ))
+                         ? lang.f("main.also_enable_same_desk_signal", String(describing: conflict.peerHostName), String(describing: deviceLabel))
+                         : (conflict.peerHoldingActiveBLE
+                            ? lang.f("main.on_lan_is_connected_to", String(describing: conflict.peerHostName), String(describing: deviceLabel))
+                            : lang.f("main.on_lan_also_bound", String(describing: conflict.peerHostName), String(describing: deviceLabel))))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -368,7 +359,7 @@ struct MenuBarView: View {
                             Button {
                                 controller.enableLanSignalRelayFromBanner()
                             } label: {
-                                Text(lang.t("开启同桌协作", "開啟同桌協作", "Enable Desk Sync"))
+                                Text(lang.s("main.enable_desk_sync"))
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 8)
@@ -395,7 +386,7 @@ struct MenuBarView: View {
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .help(lang.t("暂时忽略本次提醒", "暫時忽略本次提醒", "Dismiss for now"))
+                .help(lang.s("main.dismiss_for_now"))
             }
         }
         .padding(9)
@@ -415,9 +406,9 @@ struct MenuBarView: View {
                 .foregroundStyle(.orange)
                 .font(.system(size: 14))
             VStack(alignment: .leading, spacing: 1) {
-                Text(lang.t("需要辅助功能权限", "需要輔助使用權限", "Accessibility Required"))
+                Text(lang.s("main.accessibility_required"))
                     .font(.system(size: 12, weight: .semibold))
-                Text(lang.t("授权后才能在锁屏时自动输入密码", "授權後才能在鎖屏時自動輸入密碼", "Needed to enter password on lock screen"))
+                Text(lang.s("main.needed_to_enter_password_on"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             }
@@ -425,7 +416,7 @@ struct MenuBarView: View {
             Button {
                 MacUnlocker.openAccessibilitySettings()
             } label: {
-                Text(lang.t("去授权", "去授權", "Grant"))
+                Text(lang.s("settings.grant"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
@@ -446,17 +437,9 @@ struct MenuBarView: View {
                 .foregroundStyle(uiBlue)
                 .font(.system(size: 14))
             VStack(alignment: .leading, spacing: 1) {
-                Text(lang.t(
-                    "发现新版本 v\(release.version)",
-                    "發現新版本 v\(release.version)",
-                    "Update Available: v\(release.version)"
-                ))
+                Text(lang.f("main.update_available_v", String(describing: release.version)))
                 .font(.system(size: 12, weight: .semibold))
-                Text(lang.t(
-                    "支持一键更新并保留权限与设置",
-                    "支援一鍵更新並保留權限與設定",
-                    "One-click update preserving permissions"
-                ))
+                Text(lang.s("main.one_click_update_preserving_permissions"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
             }
@@ -470,7 +453,7 @@ struct MenuBarView: View {
                 scrollSettingsToUpdate = true
                 currentPage = .settings
             } label: {
-                Text(lang.t("去更新", "去更新", "Update"))
+                Text(lang.s("main.update"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
@@ -489,7 +472,7 @@ struct MenuBarView: View {
                     .frame(width: 16, height: 16)
             }
             .buttonStyle(.plain)
-            .help(lang.t("暂时忽略", "暫時忽略", "Dismiss"))
+            .help(lang.s("main.dismiss"))
         }
         .padding(10)
         .background(uiBlue.opacity(colorScheme == .dark ? 0.16 : 0.10))
@@ -530,16 +513,12 @@ struct MenuBarView: View {
                                     .font(.system(size: 12.5, weight: .medium))
                                     .lineLimit(1)
                                 if let rssi = liveRssi {
-                                    Text(lang.t(
-                                        "已连接 · \(lang.shortDistance(for: Double(rssi))) (\(rssi) dBm)",
-                                        "已連線 · \(lang.shortDistance(for: Double(rssi))) (\(rssi) dBm)",
-                                        "Connected · \(lang.shortDistance(for: Double(rssi))) (\(rssi) dBm)"
-                                    ))
+                                    Text(lang.f("main.connected_dbm", String(describing: lang.shortDistance(for: Double(rssi))), String(describing: rssi)))
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                 } else {
-                                    Text(lang.t("等待蓝牙信号", "等待藍牙訊號", "Scanning · Waiting"))
+                                    Text(lang.s("main.scanning_waiting"))
                                         .font(.system(size: 10.5))
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -557,10 +536,10 @@ struct MenuBarView: View {
                                 Image(systemName: "pencil")
                             }
                             .controlSize(.small)
-                            .help(lang.t("重命名设备", "重新命名裝置", "Rename device"))
+                            .help(lang.s("main.rename_device"))
 
                             if controller.singleModeDevices.count == 1 {
-                                Button(lang.t("更换设备", "更換裝置", "Change")) {
+                                Button(lang.s("main.change")) {
                                     editingSingleDeviceId = nil
                                     controller.unbindSingleModeDevice()
                                 }
@@ -576,17 +555,17 @@ struct MenuBarView: View {
                                         .font(.system(size: 9.5, weight: .semibold))
                                 }
                                 .controlSize(.small)
-                                .help(lang.t("移除此钥匙", "移除此鑰匙", "Remove key"))
+                                .help(lang.s("main.remove_key"))
                             }
                         }
 
                         if editingSingleDeviceId == dev.id {
                             HStack(spacing: 6) {
-                                TextField(lang.t("如 iPhone 15 Pro", "如 iPhone 15 Pro", "e.g. iPhone 15 Pro"), text: $singleRenameInput)
+                                TextField(lang.s("main.e_g_iphone_15_pro"), text: $singleRenameInput)
                                     .textFieldStyle(.roundedBorder)
                                     .controlSize(.small)
                                     .onSubmit { commitSingleRename(for: dev.id) }
-                                Button(lang.t("保存", "儲存", "Save")) {
+                                Button(lang.s("settings.save")) {
                                     commitSingleRename(for: dev.id)
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -602,7 +581,7 @@ struct MenuBarView: View {
                 }
 
                 if controller.singleModeDevices.count > 1 {
-                    Text(lang.t("多钥匙已启用：任意一台在附近即免锁可解", "多鑰匙已啟用：任意一台在附近即免鎖可解", "Multi-key active: any key nearby unlocks & prevents auto-lock"))
+                    Text(lang.s("main.multi_key_active_any_key"))
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
@@ -618,11 +597,7 @@ struct MenuBarView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "plus.circle")
                                 .font(.system(size: 11))
-                            Text(lang.t(
-                                "添加备用钥匙（最多 \(MacAppController.maxSingleModeDevices) 台）",
-                                "新增備用鑰匙（最多 \(MacAppController.maxSingleModeDevices) 台）",
-                                "Add Backup Key (up to \(MacAppController.maxSingleModeDevices))"
-                            ))
+                            Text(lang.f("main.add_backup_key_up_to", String(describing: MacAppController.maxSingleModeDevices)))
                             .font(.system(size: 11, weight: .medium))
                         }
                         .foregroundStyle(.secondary)
@@ -632,7 +607,7 @@ struct MenuBarView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(lang.t("同时绑定 Apple Watch 或备用手机", "同時綁定 Apple Watch 或備用手機", "Bind Apple Watch or backup phone"))
+                    .help(lang.s("main.bind_apple_watch_or_backup"))
                 }
             }
         } else {
@@ -644,8 +619,8 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(isBackupPicker
-                     ? lang.t("选择备用钥匙", "選擇備用鑰匙", "Select backup key")
-                     : lang.t("选择附近的蓝牙设备", "選擇附近的藍牙裝置", "Select a nearby device"))
+                     ? lang.s("main.select_backup_key")
+                     : lang.s("main.select_a_nearby_device"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -654,8 +629,8 @@ struct MenuBarView: View {
                     controller.singleFilterPhonesAndWatchesOnly.toggle()
                 } label: {
                     Text(controller.singleFilterPhonesAndWatchesOnly
-                         ? lang.t("仅手机/手表", "僅手機/手錶", "Phones & Watches")
-                         : lang.t("显示全部", "顯示全部", "Show All"))
+                         ? lang.s("main.phones_watches")
+                         : lang.s("main.show_all"))
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(controller.singleFilterPhonesAndWatchesOnly ? uiBlue : .secondary)
                         .padding(.horizontal, 6)
@@ -665,11 +640,11 @@ struct MenuBarView: View {
                 }
                 .buttonStyle(.plain)
                 .help(controller.singleFilterPhonesAndWatchesOnly
-                      ? lang.t("点击显示全部附近蓝牙设备", "點擊顯示全部附近藍牙裝置", "Click to show all nearby devices")
-                      : lang.t("点击仅显示手机和手表", "點擊僅顯示手機和手錶", "Click to show phones & watches only"))
+                      ? lang.s("main.click_to_show_all_nearby")
+                      : lang.s("main.click_to_show_phones_watches"))
 
                 if isBackupPicker {
-                    Button(lang.t("取消", "取消", "Cancel")) {
+                    Button(lang.s("settings.cancel")) {
                         controller.cancelAddingSingleDevice()
                     }
                     .controlSize(.small)
@@ -677,7 +652,7 @@ struct MenuBarView: View {
             }
 
             if !isBackupPicker {
-                Text(lang.t("提示：把手机贴近 Mac 会自动置顶并标绿「贴近」", "提示：把手機貼近 Mac 會自動置頂並標綠「貼近」", "Tip: Hold your device close to Mac to highlight it"))
+                Text(lang.s("main.tip_hold_your_device_close"))
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
             }
@@ -686,7 +661,7 @@ struct MenuBarView: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.small)
-                    Text(lang.t("正在扫描附近蓝牙设备...", "正在掃描附近藍牙裝置...", "Scanning nearby devices..."))
+                    Text(lang.s("status.scanning_nearby_devices"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -710,7 +685,7 @@ struct MenuBarView: View {
                                     .font(.system(size: 11.5, weight: isClosest ? .semibold : .regular))
                                     .lineLimit(1)
                                 if isClosest {
-                                    Text(lang.t("贴近", "貼近", "Near"))
+                                    Text(lang.s("main.near"))
                                         .font(.system(size: 9.5, weight: .semibold))
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1)
@@ -750,11 +725,11 @@ struct MenuBarView: View {
 
     private var proximityCard: some View {
         VStack(alignment: .leading, spacing: 9) {
-            toggleRow(title: lang.t("自动解锁 Mac", "自動解鎖 Mac", "Auto-Unlock Mac"), isOn: $controller.isEnabled)
+            toggleRow(title: lang.s("main.auto_unlock_mac"), isOn: $controller.isEnabled)
 
             if controller.isEnabled {
                 HStack(spacing: 6) {
-                    Text(lang.t("靠近自动解锁（无需触碰鼠标或键盘）", "靠近自動解鎖（無需觸碰滑鼠或鍵盤）", "Unlock on approach (hands-free)"))
+                    Text(lang.s("main.unlock_on_approach_hands_free"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -767,7 +742,7 @@ struct MenuBarView: View {
                 }
 
                 HStack(spacing: 6) {
-                    Text(lang.t("触碰键/鼠解锁（设备在附近时）", "觸碰鍵/鼠解鎖（裝置在附近時）", "Unlock on key/mouse (when nearby)"))
+                    Text(lang.s("main.unlock_on_key_mouse_when"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -781,7 +756,7 @@ struct MenuBarView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(lang.t("解锁距离阈值", "解鎖距離閾值", "Unlock Threshold"))
+                        Text(lang.s("main.unlock_threshold"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -792,9 +767,9 @@ struct MenuBarView: View {
                     Slider(value: $controller.rssiThreshold, in: -87 ... -48)
                         .controlSize(.small)
                     HStack {
-                        Text(lang.t("较远（更易解锁）", "較遠（更易解鎖）", "Farther"))
+                        Text(lang.s("main.farther"))
                         Spacer()
-                        Text(lang.t("贴近（更安全）", "貼近（更安全）", "Closer"))
+                        Text(lang.s("main.closer"))
                     }
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
@@ -803,12 +778,12 @@ struct MenuBarView: View {
                 if controller.unlockOnInput {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(lang.t("手动锁屏冷却期", "手動鎖屏冷卻期", "Manual Lock Cooldown"))
+                            Text(lang.s("main.manual_lock_cooldown"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                             Spacer()
                             if controller.strictManualLock {
-                                Text(lang.t("严格模式已启用", "嚴格模式已啟用", "Strict Mode On"))
+                                Text(lang.s("main.strict_mode_on"))
                                     .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(uiBlue)
                                     .padding(.horizontal, 7)
@@ -817,9 +792,9 @@ struct MenuBarView: View {
                                     .clipShape(Capsule())
                             } else {
                                 Picker("", selection: $controller.cooldownSeconds) {
-                                    Text(lang.t("3 秒", "3 秒", "3s")).tag(3.0)
-                                    Text(lang.t("5 秒", "5 秒", "5s")).tag(5.0)
-                                    Text(lang.t("10 秒", "10 秒", "10s")).tag(10.0)
+                                    Text(lang.s("main.3s")).tag(3.0)
+                                    Text(lang.s("main.5s")).tag(5.0)
+                                    Text(lang.s("main.10s")).tag(10.0)
                                 }
                                 .labelsHidden()
                                 .controlSize(.small)
@@ -827,8 +802,8 @@ struct MenuBarView: View {
                             }
                         }
                         Text(controller.strictManualLock
-                             ? lang.t("手动锁屏后需手输密码解锁才恢复自动解锁（可在设置中关闭）", "手動鎖屏後需手輸密碼解鎖才恢復自動解鎖（可在設定中關閉）", "Manual lock requires password to resume (configure in Settings)")
-                             : lang.t("手动锁屏后暂不自动解锁，防误触", "手動鎖屏後暫不自動解鎖，防誤觸", "Skip auto-unlock right after manual lock"))
+                             ? lang.s("main.manual_lock_requires_password_to")
+                             : lang.s("main.skip_auto_unlock_right_after"))
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
@@ -837,12 +812,12 @@ struct MenuBarView: View {
 
             Divider().opacity(0.6)
 
-            toggleRow(title: lang.t("离开桌边自动锁屏", "離開桌邊自動鎖屏", "Auto-Lock on Leave"), isOn: $controller.autoLockOnLeave)
+            toggleRow(title: lang.s("main.auto_lock_on_leave"), isOn: $controller.autoLockOnLeave)
 
             if controller.autoLockOnLeave {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(lang.t("锁屏距离阈值", "鎖屏距離閾值", "Lock Threshold"))
+                        Text(lang.s("main.lock_threshold"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -853,9 +828,9 @@ struct MenuBarView: View {
                     Slider(value: $controller.lockRssiThreshold, in: -87 ... -48)
                         .controlSize(.small)
                     HStack {
-                        Text(lang.t("走远才锁", "走遠才鎖", "Farther"))
+                        Text(lang.s("main.farther_2"))
                         Spacer()
-                        Text(lang.t("稍离即锁", "稍離即鎖", "Closer"))
+                        Text(lang.s("main.closer_2"))
                     }
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
@@ -863,20 +838,20 @@ struct MenuBarView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text(lang.t("离开确认时长", "離開確認時長", "Leave Delay"))
+                        Text(lang.s("main.leave_delay"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Picker("", selection: $controller.autoLockDelaySeconds) {
-                            Text(lang.t("3 秒", "3 秒", "3s")).tag(3.0)
-                            Text(lang.t("5 秒", "5 秒", "5s")).tag(5.0)
-                            Text(lang.t("10 秒", "10 秒", "10s")).tag(10.0)
+                            Text(lang.s("main.3s")).tag(3.0)
+                            Text(lang.s("main.5s")).tag(5.0)
+                            Text(lang.s("main.10s")).tag(10.0)
                         }
                         .labelsHidden()
                         .controlSize(.small)
                         .fixedSize()
                     }
-                    Text(lang.t("离开或断连满此时长后锁屏，防误锁", "離開或斷線滿此時長後鎖屏，防誤鎖", "Wait this long before locking"))
+                    Text(lang.s("main.wait_this_long_before_locking"))
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
                 }
@@ -894,11 +869,11 @@ struct MenuBarView: View {
         switch controller.calibrationPhase {
         case .idle:
             HStack {
-                Text(lang.t("不确认数值？按实际站位自动采样", "不確定數值？按實際站位自動採樣", "Not sure? Auto-sample your spots"))
+                Text(lang.s("main.not_sure_auto_sample_your"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button(lang.t("距离校准...", "距離校準...", "Calibrate...")) {
+                Button(lang.s("main.calibrate")) {
                     controller.startNearCalibration()
                 }
                 .controlSize(.small)
@@ -910,10 +885,10 @@ struct MenuBarView: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.small)
-                    Text(lang.t("第 1/2 步：请保持手机在桌边（剩余 \(secondsLeft) 秒）", "第 1/2 步：請保持手機在桌邊（剩餘 \(secondsLeft) 秒）", "Step 1/2: Keep device at desk (\(secondsLeft)s)"))
+                    Text(lang.f("main.step_1_2_keep_device", String(describing: secondsLeft)))
                         .font(.system(size: 11, weight: .medium))
                     Spacer()
-                    Button(lang.t("取消", "取消", "Cancel")) { controller.cancelCalibration() }
+                    Button(lang.s("settings.cancel")) { controller.cancelCalibration() }
                         .controlSize(.mini)
                 }
             }
@@ -923,19 +898,15 @@ struct MenuBarView: View {
 
         case .waitingForFar:
             VStack(alignment: .leading, spacing: 6) {
-                Text(lang.t(
-                    "第 2/2 步：桌边已记录（\(controller.calibrationNearAverage ?? -52) dBm）。点击下方按钮后有 5 秒走到想锁屏的位置，完成会响提示音",
-                    "第 2/2 步：桌邊已記錄（\(controller.calibrationNearAverage ?? -52) dBm）。點擊下方按鈕後有 5 秒走到想鎖屏的位置，完成會響提示音",
-                    "Step 2/2: Desk saved (\(controller.calibrationNearAverage ?? -52) dBm). Click Start, then you have 5s to walk to your lock spot."
-                ))
+                Text(lang.f("main.step_2_2_desk_saved", String(describing: controller.calibrationNearAverage ?? -52)))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
                     Spacer()
-                    Button(lang.t("取消", "取消", "Cancel")) { controller.cancelCalibration() }
+                    Button(lang.s("settings.cancel")) { controller.cancelCalibration() }
                         .controlSize(.small)
-                    Button(lang.t("开始走远采样", "開始走遠採樣", "Start Away")) { controller.startFarCalibration() }
+                    Button(lang.s("main.start_away")) { controller.startFarCalibration() }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                 }
@@ -950,10 +921,10 @@ struct MenuBarView: View {
                     Image(systemName: "figure.walk")
                         .foregroundStyle(.blue)
                         .font(.system(size: 12))
-                    Text(lang.t("请拿着手机走到想锁屏的位置（\(secondsLeft) 秒后采样）", "請拿著手機走到想鎖屏的位置（\(secondsLeft) 秒後採樣）", "Walk to your lock spot (\(secondsLeft)s)..."))
+                    Text(lang.f("main.walk_to_your_lock_spot", String(describing: secondsLeft)))
                         .font(.system(size: 11, weight: .medium))
                     Spacer()
-                    Button(lang.t("取消", "取消", "Cancel")) { controller.cancelCalibration() }
+                    Button(lang.s("settings.cancel")) { controller.cancelCalibration() }
                         .controlSize(.mini)
                 }
             }
@@ -966,10 +937,10 @@ struct MenuBarView: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.small)
-                    Text(lang.t("请原地稍等，正在采集远端信号（剩余 \(secondsLeft) 秒）", "請原地稍等，正在採集遠端訊號（剩餘 \(secondsLeft) 秒）", "Hold still, sampling away spot (\(secondsLeft)s)..."))
+                    Text(lang.f("main.hold_still_sampling_away_spot", String(describing: secondsLeft)))
                         .font(.system(size: 11, weight: .medium))
                     Spacer()
-                    Button(lang.t("取消", "取消", "Cancel")) { controller.cancelCalibration() }
+                    Button(lang.s("settings.cancel")) { controller.cancelCalibration() }
                         .controlSize(.mini)
                 }
             }
@@ -986,7 +957,7 @@ struct MenuBarView: View {
             ZStack(alignment: .topTrailing) {
                 FooterIconButton(
                     systemName: "gearshape.fill",
-                    tooltip: lang.t("设置", "設定", "Settings")
+                    tooltip: lang.s("main.settings")
                 ) {
                     controller.refreshSystemStatus()
                     controller.refreshAvailableShortcuts()
@@ -1007,14 +978,14 @@ struct MenuBarView: View {
 
             FooterIconButton(
                 systemName: "lock.fill",
-                tooltip: lang.t("立即锁屏", "立即鎖屏", "Lock Screen")
+                tooltip: lang.s("main.lock_screen")
             ) {
                 controller.testLockNow()
             }
 
             FooterIconButton(
                 systemName: "doc.text",
-                tooltip: lang.t("运行日志", "執行日誌", "Logs")
+                tooltip: lang.s("main.logs")
             ) {
                 reloadLogs()
                 currentPage = .logs
@@ -1030,11 +1001,7 @@ struct MenuBarView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "bolt.fill")
                             .font(.system(size: 9, weight: .semibold))
-                        Text(lang.t(
-                            "已省 \(controller.unlockStats.totalUnlocks) 次",
-                            "已省 \(controller.unlockStats.totalUnlocks) 次",
-                            "\(controller.unlockStats.totalUnlocks)"
-                        ))
+                        Text(lang.f("main.text", String(describing: controller.unlockStats.totalUnlocks)))
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                     }
                     .foregroundStyle(.secondary)
@@ -1044,16 +1011,12 @@ struct MenuBarView: View {
                     .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(lang.t(
-                    "已自动解锁 \(controller.unlockStats.totalUnlocks) 次 · 首轮命中 \(controller.unlockStats.firstRoundHitRate)% · sudo \(controller.unlockStats.sudoUnlocks) 次（全部数据仅存于本机）",
-                    "已自動解鎖 \(controller.unlockStats.totalUnlocks) 次 · 首輪命中 \(controller.unlockStats.firstRoundHitRate)% · sudo \(controller.unlockStats.sudoUnlocks) 次（全部資料僅存於本機）",
-                    "\(controller.unlockStats.totalUnlocks) unlocks · \(controller.unlockStats.firstRoundHitRate)% 1st-round · \(controller.unlockStats.sudoUnlocks) sudo (local only)"
-                ))
+                .help(lang.f("main.unlocks_1st_round_sudo_local", String(describing: controller.unlockStats.totalUnlocks), String(describing: controller.unlockStats.firstRoundHitRate), String(describing: controller.unlockStats.sudoUnlocks)))
             }
 
             FooterIconButton(
                 systemName: "power",
-                tooltip: lang.t("退出 Owlock", "結束 Owlock", "Quit Owlock")
+                tooltip: lang.s("logs.quit_owlock")
             ) {
                 NSApplication.shared.terminate(nil)
             }

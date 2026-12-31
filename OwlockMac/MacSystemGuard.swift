@@ -235,27 +235,11 @@ final class MacPermissionNotifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         switch kind {
         case .accessibility:
-            content.title = language.t(
-                "Owlock 辅助功能权限已失效",
-                "Owlock 輔助使用權限已失效",
-                "Owlock Accessibility Permission Revoked"
-            )
-            content.body = language.t(
-                "自动解锁需要辅助功能权限。点击前往「系统设置」重新开启。",
-                "自動解鎖需要輔助使用權限。點擊前往「系統設定」重新開啟。",
-                "Auto-unlock requires Accessibility permission. Click to reopen it in System Settings."
-            )
+            content.title = language.s("leave.owlock_accessibility_permission_revoked")
+            content.body = language.s("leave.auto_unlock_requires_accessibility_permission")
         case .bluetooth:
-            content.title = language.t(
-                "Owlock 蓝牙权限未开启",
-                "Owlock 藍牙權限未開啟",
-                "Owlock Bluetooth Permission Required"
-            )
-            content.body = language.t(
-                "离开锁屏与走近解锁需要蓝牙权限。点击前往「系统设置」授权。",
-                "離開鎖屏與走近解鎖需要藍牙權限。點擊前往「系統設定」授權。",
-                "Proximity lock & unlock requires Bluetooth permission. Click to authorize in System Settings."
-            )
+            content.title = language.s("leave.owlock_bluetooth_permission_required")
+            content.body = language.s("leave.proximity_lock_unlock_requires_bluetooth")
         }
         content.sound = .default
         content.userInfo = [Self.permissionKindUserInfoKey: kind.rawValue]

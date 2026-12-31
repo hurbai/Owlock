@@ -13,7 +13,7 @@ extension MenuBarView {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 10.5, weight: .semibold))
-                    Text(lang.t("返回", "返回", "Back"))
+                    Text(lang.s("logs.back"))
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .foregroundStyle(uiBlue)
@@ -23,7 +23,7 @@ extension MenuBarView {
 
             Spacer()
 
-            Text(lang.t("系统与偏好设置", "系統與偏好設定", "System & Preferences"))
+            Text(lang.s("settings.system_preferences"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
         }
@@ -37,7 +37,7 @@ extension MenuBarView {
         VStack(alignment: .leading, spacing: 9) {
             // 第一行：辅助功能权限
             HStack(spacing: 8) {
-                Text(lang.t("辅助功能", "輔助使用", "Accessibility"))
+                Text(lang.s("settings.accessibility"))
                     .font(.system(size: 12.5, weight: .medium))
 
                 Spacer()
@@ -49,7 +49,7 @@ extension MenuBarView {
                         HStack(spacing: 3) {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.system(size: 11))
-                            Text(lang.t("已授权", "已授權", "Granted"))
+                            Text(lang.s("settings.granted"))
                                 .font(.system(size: 11, weight: .medium))
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 8.5, weight: .semibold))
@@ -59,12 +59,12 @@ extension MenuBarView {
                         .compositingGroup()
                     }
                     .buttonStyle(.plain)
-                    .help(lang.t("打开辅助功能设置", "開啟輔助使用設定", "Open Accessibility Settings"))
+                    .help(lang.s("settings.open_accessibility_settings"))
                 } else {
                     Button {
                         MacUnlocker.openAccessibilitySettings()
                     } label: {
-                        Text(lang.t("去授权", "去授權", "Grant"))
+                        Text(lang.s("settings.grant"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 9)
@@ -80,32 +80,32 @@ extension MenuBarView {
 
             // 第二行：本机钥匙串开机密码（已保存时默认收起输入框，点击「更改」才展开）
             HStack(spacing: 6) {
-                Text(lang.t("开机密码", "開機密碼", "Password"))
+                Text(lang.s("settings.password"))
                     .font(.system(size: 12.5, weight: .medium))
 
                 Spacer()
 
                 if controller.hasPassword {
-                    Button(isEditingPassword ? lang.t("取消", "取消", "Cancel") : lang.t("更新", "更新", "Update")) {
+                    Button(isEditingPassword ? lang.s("settings.cancel") : lang.s("settings.update")) {
                         showDeletePasswordConfirm = false
                         passwordInput = ""
                         isEditingPassword.toggle()
                     }
                     .controlSize(.small)
-                    .help(lang.t("重新录入解锁密码", "重新錄入解鎖密碼", "Re-enter password"))
+                    .help(lang.s("settings.re_enter_password"))
 
-                    Button(lang.t("删除", "刪除", "Delete")) {
+                    Button(lang.s("settings.delete")) {
                         isEditingPassword = false
                         passwordInput = ""
                         showDeletePasswordConfirm.toggle()
                     }
                     .controlSize(.small)
-                    .help(lang.t("删除已保存的密码", "刪除已儲存的密碼", "Remove saved password"))
+                    .help(lang.s("settings.remove_saved_password"))
 
                     HStack(spacing: 3) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11))
-                        Text(lang.t("已保存", "已儲存", "Saved"))
+                        Text(lang.s("settings.saved"))
                             .font(.system(size: 11, weight: .medium))
                         Image(systemName: "key.fill")
                             .font(.system(size: 8.5, weight: .semibold))
@@ -114,12 +114,12 @@ extension MenuBarView {
                     .foregroundStyle(uiGreen)
                     .compositingGroup()
                     .padding(.leading, 2)
-                    .help(lang.t("已离线加密存于本机钥匙串", "已離線加密存於本機鑰匙圈", "Encrypted locally in Keychain"))
+                    .help(lang.s("settings.encrypted_locally_in_keychain"))
                 } else {
                     HStack(spacing: 3) {
                         Image(systemName: "exclamationmark.circle.fill")
                             .font(.system(size: 11))
-                        Text(lang.t("未设置", "未設定", "Not Set"))
+                        Text(lang.s("settings.not_set"))
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(uiOrange)
@@ -130,7 +130,7 @@ extension MenuBarView {
             if !controller.hasPassword || isEditingPassword {
                 HStack(spacing: 6) {
                     SecureField(
-                        lang.t("输入当前 Mac 登录密码", "輸入目前 Mac 登入密碼", "Current Mac login password"),
+                        lang.s("settings.current_mac_login_password"),
                         text: $passwordInput
                     )
                     .textFieldStyle(.roundedBorder)
@@ -143,7 +143,7 @@ extension MenuBarView {
                         showDeletePasswordConfirm = false
                     }
 
-                    Button(lang.t("保存", "儲存", "Save")) {
+                    Button(lang.s("settings.save")) {
                         guard !passwordInput.isEmpty else { return }
                         controller.savePassword(passwordInput)
                         passwordInput = ""
@@ -159,7 +159,7 @@ extension MenuBarView {
                     Image(systemName: "lock.shield")
                         .font(.system(size: 10))
                         .padding(.top, 1)
-                    Text(lang.t("仅用于自动解锁（不会修改系统密码），离线加密存于本机钥匙串", "僅用於自動解鎖（不會修改系統密碼），離線加密存於本機鑰匙圈", "For auto-unlock only (never changes Mac password) · Local Keychain"))
+                    Text(lang.s("settings.for_auto_unlock_only_never"))
                         .font(.system(size: 10))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -168,17 +168,17 @@ extension MenuBarView {
 
             if showDeletePasswordConfirm && controller.hasPassword {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(lang.t("确认从本机钥匙串中删除开机密码？删除后将无法自动解锁 Mac。", "確認從本機鑰匙圈中刪除開機密碼？刪除後將無法自動解鎖 Mac。", "Remove login password from Keychain? Auto-unlock will stop working."))
+                    Text(lang.s("settings.remove_login_password_from_keychain"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Spacer()
-                        Button(lang.t("取消", "取消", "Cancel")) {
+                        Button(lang.s("settings.cancel")) {
                             showDeletePasswordConfirm = false
                         }
                         .controlSize(.small)
-                        destructivePillButton(lang.t("确认删除", "確認刪除", "Delete")) {
+                        destructivePillButton(lang.s("settings.delete_2")) {
                             showDeletePasswordConfirm = false
                             controller.deletePassword()
                             passwordInput = ""
@@ -201,27 +201,27 @@ extension MenuBarView {
 
     var smartLockCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(lang.t("防误锁与离开策略", "防誤鎖與離開策略", "Smart Lock & Leave Policy"))
+            Text(lang.s("settings.smart_lock_leave_policy"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             toggleRow(
-                title: lang.t("视频/会议防误锁", "影片/會議防誤鎖", "Skip Lock for Video/Calls"),
+                title: lang.s("settings.skip_lock_for_video_calls"),
                 isOn: $controller.preventLockOnDisplayAssertion
             )
 
             toggleRow(
-                title: lang.t("播放音频时防误锁", "播放音訊時防誤鎖", "Skip Lock on Audio Output"),
+                title: lang.s("settings.skip_lock_on_audio_output"),
                 isOn: $controller.preventLockOnAudioPlayback
             )
 
             toggleRow(
-                title: lang.t("离开时暂停媒体播放", "離開時暫停媒體播放", "Pause Media on Leave"),
+                title: lang.s("settings.pause_media_on_leave"),
                 isOn: $controller.pauseMediaOnLeaveLock
             )
 
             HStack {
-                Text(lang.t("离开时执行", "離開時執行", "On Leave"))
+                Text(lang.s("settings.on_leave"))
                     .font(.system(size: 12.5, weight: .medium))
                 Spacer()
                 Picker("", selection: $controller.leaveAction) {
@@ -237,14 +237,14 @@ extension MenuBarView {
             Divider().opacity(0.6)
 
             toggleRow(
-                title: lang.t("夜间免亮屏时段", "夜間免亮屏時段", "Quiet Hours (No Approach Wake)"),
+                title: lang.s("settings.quiet_hours_no_approach_wake"),
                 isOn: $controller.quietHoursEnabled
             )
 
             if controller.quietHoursEnabled {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        Text(lang.t("时段", "時段", "Window"))
+                        Text(lang.s("settings.window"))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -257,7 +257,7 @@ extension MenuBarView {
                         .controlSize(.small)
                         .fixedSize()
 
-                        Text(lang.t("至", "至", "to"))
+                        Text(lang.s("settings.to"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
 
@@ -270,11 +270,7 @@ extension MenuBarView {
                         .controlSize(.small)
                         .fixedSize()
                     }
-                    Text(lang.t(
-                        "该时段内仅禁用靠近亮屏，碰键鼠仍可解锁",
-                        "該時段內僅停用靠近亮屏，碰鍵鼠仍可解鎖",
-                        "Disables approach wake only; keyboard/mouse still unlocks"
-                    ))
+                    Text(lang.s("settings.disables_approach_wake_only_keyboard"))
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -289,7 +285,7 @@ extension MenuBarView {
     var shortcutsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(lang.t("快捷指令联动", "捷徑自動化連動", "Shortcuts Automation"))
+                Text(lang.s("settings.shortcuts_automation"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -301,16 +297,16 @@ extension MenuBarView {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(lang.t("刷新快捷指令列表", "重新整理捷徑列表", "Refresh Shortcuts"))
+                .help(lang.s("settings.refresh_shortcuts"))
             }
 
             shortcutPickerRow(
-                title: lang.t("离开锁屏时", "離開鎖屏時", "On Leave Lock"),
+                title: lang.s("settings.on_leave_lock"),
                 selection: $controller.leaveShortcutName
             )
 
             shortcutPickerRow(
-                title: lang.t("解锁回来时", "解鎖回來時", "On Unlock Return"),
+                title: lang.s("settings.on_unlock_return"),
                 selection: $controller.returnShortcutName
             )
         }
@@ -334,7 +330,7 @@ extension MenuBarView {
                 .fixedSize()
             Spacer(minLength: 4)
             Picker("", selection: selection) {
-                Text(lang.t("不触发", "不觸發", "None")).tag("")
+                Text(lang.s("settings.none")).tag("")
                 ForEach(options, id: \.self) { name in
                     Text(name).tag(name)
                 }
@@ -355,7 +351,7 @@ extension MenuBarView {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help(lang.t("测试运行「\(current)」", "測試執行「\(current)」", "Test \"\(current)\""))
+                .help(lang.f("settings.test", String(describing: current)))
             }
         }
     }
@@ -366,14 +362,10 @@ extension MenuBarView {
         VStack(alignment: .leading, spacing: 9) {
             VStack(alignment: .leading, spacing: 3) {
                 toggleRow(
-                    title: lang.t("严格手动锁屏", "嚴格手動鎖屏", "Strict Manual Lock"),
+                    title: lang.s("settings.strict_manual_lock"),
                     isOn: $controller.strictManualLock
                 )
-                Text(lang.t(
-                    "手动锁屏后本轮禁止自动解锁，需手输密码恢复",
-                    "手動鎖屏後本輪禁止自動解鎖，需手輸密碼恢復",
-                    "Block auto-unlock after manual lock until password is entered"
-                ))
+                Text(lang.s("settings.block_auto_unlock_after_manual"))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -381,23 +373,19 @@ extension MenuBarView {
 
             Divider().opacity(0.6)
 
-            toggleRow(title: lang.t("终端 sudo 免密", "終端機 sudo 免密", "Passwordless sudo"), isOn: $controller.sudoUnlockEnabled)
+            toggleRow(title: lang.s("settings.passwordless_sudo"), isOn: $controller.sudoUnlockEnabled)
 
             if controller.sudoUnlockEnabled && !controller.isSudoPamInstalled {
                 HStack(spacing: 6) {
-                    Text(lang.t("需运行一次 PAM 安装脚本", "需執行一次 PAM 安裝腳本", "Run PAM install script once"))
+                    Text(lang.s("settings.run_pam_install_script_once"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.orange)
                     Spacer()
-                    Button(lang.t("复制命令", "複製指令", "Copy")) {
+                    Button(lang.s("settings.copy")) {
                         let cmd = controller.installSudoPamCommand
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(cmd, forType: .string)
-                        controller.setStatusMessage(
-                            "已复制 PAM 安装命令，粘贴到终端运行即可",
-                            "已複製 PAM 安裝指令，貼上到終端機執行即可",
-                            "PAM install command copied"
-                        )
+                        controller.setStatusMessage(key: "settings.pam_install_command_copied")
                     }
                     .controlSize(.mini)
                 }
@@ -407,14 +395,10 @@ extension MenuBarView {
 
             VStack(alignment: .leading, spacing: 3) {
                 toggleRow(
-                    title: lang.t("局域网多机冲突检测", "區域網路多機衝突偵測", "LAN Multi-Mac Conflict Alert"),
+                    title: lang.s("settings.lan_multi_mac_conflict_alert"),
                     isOn: $controller.lanConflictDetectionEnabled
                 )
-                Text(lang.t(
-                    "通过 Bonjour 发现同局域网绑定同一设备的其他 Mac 并提醒",
-                    "透過 Bonjour 發現同區域網路綁定同一裝置的其他 Mac 並提醒",
-                    "Detect other Macs on LAN bound to the same device via Bonjour"
-                ))
+                Text(lang.s("settings.detect_other_macs_on_lan"))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -423,14 +407,10 @@ extension MenuBarView {
             if controller.lanConflictDetectionEnabled {
                 VStack(alignment: .leading, spacing: 3) {
                     toggleRow(
-                        title: lang.t("同桌多机信号共享", "同桌多機訊號共享", "Same-Desk Signal Sharing"),
+                        title: lang.s("settings.same_desk_signal_sharing"),
                         isOn: $controller.lanSignalRelayEnabled
                     )
-                    Text(lang.t(
-                        "仅适合同桌多台 Mac：双方均开启后自动共享实时信号（绝不传输密码）",
-                        "僅適合同桌多台 Mac：雙方均開啟後自動共享即時訊號（絕不傳輸密碼）",
-                        "For Macs on the same desk: share live RSSI when both opt in (no passwords sent)"
-                    ))
+                    Text(lang.s("settings.for_macs_on_the_same"))
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -440,7 +420,7 @@ extension MenuBarView {
             Divider().opacity(0.6)
 
             toggleRow(
-                title: lang.t("开机自动启动", "開機自動啟動", "Launch at Login"),
+                title: lang.s("settings.launch_at_login"),
                 isOn: Binding(
                     get: { controller.launchAtLogin },
                     set: { controller.setLaunchAtLogin($0) }
@@ -448,7 +428,7 @@ extension MenuBarView {
             )
 
             HStack {
-                Text(lang.t("外观", "外觀", "Appearance"))
+                Text(lang.s("settings.appearance"))
                     .font(.system(size: 12.5, weight: .medium))
                 Spacer()
                 HStack(spacing: 10) {
@@ -485,7 +465,7 @@ extension MenuBarView {
             }
 
             HStack {
-                Text(lang.t("语言", "語言", "Language"))
+                Text(lang.s("settings.language"))
                     .font(.system(size: 12.5, weight: .medium))
                 Spacer()
                 Picker("", selection: $controller.appLanguage) {
@@ -505,7 +485,7 @@ extension MenuBarView {
         let updater = controller.updater
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(lang.t("关于", "關於", "About"))
+                Text(lang.s("settings.about"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -515,7 +495,7 @@ extension MenuBarView {
             }
 
             HStack(spacing: 6) {
-                Text(lang.t("当前版本", "目前版本", "Version"))
+                Text(lang.s("settings.version"))
                     .font(.system(size: 12.5, weight: .medium))
                 Text("v\(updater.currentVersion)")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
@@ -536,7 +516,7 @@ extension MenuBarView {
                                 .controlSize(.mini)
                                 .scaleEffect(0.75)
                         }
-                        Text(lang.t("检查更新", "檢查更新", "Check"))
+                        Text(lang.s("settings.check"))
                             .font(.system(size: 11, weight: .medium))
                     }
                 }
@@ -550,17 +530,13 @@ extension MenuBarView {
 
             VStack(alignment: .leading, spacing: 3) {
                 toggleRow(
-                    title: lang.t("自动检查更新", "自動檢查更新", "Auto-Check Updates"),
+                    title: lang.s("settings.auto_check_updates"),
                     isOn: Binding(
                         get: { updater.autoCheckEnabled },
                         set: { updater.autoCheckEnabled = $0 }
                     )
                 )
-                Text(lang.t(
-                    "开启后每天最多静默检查一次；关闭后仅手动点击时联网",
-                    "開啟後每天最多靜默檢查一次；關閉後僅手動點擊時聯網",
-                    "Checks at most once per day; turn off for manual-only checks"
-                ))
+                Text(lang.s("settings.checks_at_most_once_per"))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -574,11 +550,11 @@ extension MenuBarView {
                     urlString: "https://github.com/\(MacUpdateManager.githubRepo)"
                 )
                 aboutLinkButton(
-                    title: lang.t("更新日志", "更新日誌", "Changelog"),
+                    title: lang.s("settings.changelog"),
                     urlString: "https://github.com/\(MacUpdateManager.githubRepo)/blob/main/CHANGELOG.md"
                 )
                 aboutLinkButton(
-                    title: lang.t("反馈问题", "回報問題", "Issues"),
+                    title: lang.s("settings.issues"),
                     urlString: "https://github.com/\(MacUpdateManager.githubRepo)/issues"
                 )
                 Spacer()
@@ -611,7 +587,7 @@ extension MenuBarView {
         case .idle:
             if let last = updater.lastCheckedAt {
                 HStack(spacing: 4) {
-                    Text(lang.t("上次检查：", "上次檢查：", "Last checked: "))
+                    Text(lang.s("settings.last_checked"))
                     Text(last, style: .relative)
                 }
                 .font(.system(size: 10.5))
@@ -622,7 +598,7 @@ extension MenuBarView {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.75)
-                Text(lang.t("正在检查 GitHub 最新版本…", "正在檢查 GitHub 最新版本…", "Checking GitHub Releases…"))
+                Text(lang.s("settings.checking_github_releases"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -631,26 +607,18 @@ extension MenuBarView {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11.5))
                     .foregroundStyle(uiGreen)
-                Text(lang.t(
-                    "当前已是最新版本（v\(latest)）",
-                    "目前已是最新版本（v\(latest)）",
-                    "You're up to date (v\(latest))"
-                ))
+                Text(lang.f("settings.you_re_up_to_date", String(describing: latest)))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
             }
         case .available(let release):
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(lang.t(
-                        "发现新版本 v\(release.version)",
-                        "發現新版本 v\(release.version)",
-                        "New version v\(release.version)"
-                    ))
+                    Text(lang.f("settings.new_version_v", String(describing: release.version)))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(uiBlue)
                     Spacer()
-                    Button(lang.t("查看详情", "查看詳情", "Notes")) {
+                    Button(lang.s("settings.notes")) {
                         NSWorkspace.shared.open(release.htmlURL)
                     }
                     .buttonStyle(.link)
@@ -672,7 +640,7 @@ extension MenuBarView {
                                 await updater.installAvailableUpdate(language: lang)
                             }
                         } label: {
-                            Text(lang.t("立即更新并重启", "立即更新並重新啟動", "Update & Restart"))
+                            Text(lang.s("settings.update_restart"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
@@ -685,7 +653,7 @@ extension MenuBarView {
                         Button {
                             NSWorkspace.shared.open(release.htmlURL)
                         } label: {
-                            Text(lang.t("前往 GitHub 下载", "前往 GitHub 下載", "Download on GitHub"))
+                            Text(lang.s("settings.download_on_github"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
@@ -703,15 +671,11 @@ extension MenuBarView {
         case .downloading(let progress, let release):
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(lang.t(
-                        "正在下载 v\(release.version)（\(Int(progress * 100))%）…",
-                        "正在下載 v\(release.version)（\(Int(progress * 100))%）…",
-                        "Downloading v\(release.version) (\(Int(progress * 100))%)…"
-                    ))
+                    Text(lang.f("settings.downloading_v", String(describing: release.version), String(describing: Int(progress * 100))))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     Spacer()
-                    Button(lang.t("取消", "取消", "Cancel")) {
+                    Button(lang.s("settings.cancel")) {
                         updater.cancelDownload()
                     }
                     .controlSize(.mini)
@@ -724,7 +688,7 @@ extension MenuBarView {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.75)
-                Text(lang.t("正在校验 v\(release.version) 安装包…", "正在校驗 v\(release.version) 安裝包…", "Verifying v\(release.version)…"))
+                Text(lang.f("settings.verifying_v", String(describing: release.version)))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -733,7 +697,7 @@ extension MenuBarView {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.75)
-                Text(lang.t("正在使用本机固定证书签名…", "正在使用本機固定憑證簽名…", "Re-signing with local cert…"))
+                Text(lang.s("settings.re_signing_with_local_cert"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -742,7 +706,7 @@ extension MenuBarView {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.75)
-                Text(lang.t("正在替换并重启 Owlock…", "正在替換並重新啟動 Owlock…", "Installing and restarting…"))
+                Text(lang.s("settings.installing_and_restarting"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -753,13 +717,13 @@ extension MenuBarView {
                     .foregroundStyle(uiOrange)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    Button(lang.t("重试", "重試", "Retry")) {
+                    Button(lang.s("settings.retry")) {
                         Task {
                             await updater.checkForUpdates(silent: false, language: lang)
                         }
                     }
                     .controlSize(.mini)
-                    Button(lang.t("打开 Releases 页面", "開啟 Releases 頁面", "Open Releases")) {
+                    Button(lang.s("settings.open_releases")) {
                         NSWorkspace.shared.open(updater.releasesPageURL)
                     }
                     .buttonStyle(.link)
@@ -773,7 +737,7 @@ extension MenuBarView {
         HStack(spacing: 6) {
             FooterIconButton(
                 systemName: "chevron.left",
-                tooltip: lang.t("返回主面板", "返回主面板", "Back")
+                tooltip: lang.s("logs.back_2")
             ) {
                 showDeletePasswordConfirm = false
                 isEditingPassword = false
@@ -786,7 +750,7 @@ extension MenuBarView {
 
             FooterIconButton(
                 systemName: "power",
-                tooltip: lang.t("退出 Owlock", "結束 Owlock", "Quit Owlock")
+                tooltip: lang.s("logs.quit_owlock")
             ) {
                 NSApplication.shared.terminate(nil)
             }

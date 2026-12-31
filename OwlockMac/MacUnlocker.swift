@@ -17,11 +17,11 @@ enum LeaveAction: String, CaseIterable, Identifiable, Sendable {
     func optionTitle(in lang: AppLanguage) -> String {
         switch self {
         case .lockOnly:
-            return lang.t("仅锁屏", "僅鎖屏", "Lock Screen Only")
+            return lang.s("perm.lock_screen_only")
         case .lockAndSleepDisplay:
-            return lang.t("锁屏并熄屏", "鎖屏並熄屏", "Lock & Sleep Display")
+            return lang.s("perm.lock_sleep_display")
         case .startScreenSaver:
-            return lang.t("启动屏保", "啟動螢幕保護程式", "Start Screen Saver")
+            return lang.s("perm.start_screen_saver")
         }
     }
 }

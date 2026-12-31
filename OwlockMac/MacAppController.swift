@@ -106,25 +106,13 @@ final class MacAppController: NSObject, ObservableObject {
 
     var pauseStatusDetail: String {
         if pauseUntilNextLock {
-            return appLanguage.t(
-                "下次锁屏后将自动恢复",
-                "下次鎖屏後將自動恢復",
-                "Resumes automatically on next lock"
-            )
+            return appLanguage.s("status.resumes_automatically_on_next_lock")
         }
         if let until = pauseUntil {
             let mins = max(1, Int(ceil(until.timeIntervalSinceNow / 60.0)))
-            return appLanguage.t(
-                "剩余约 \(mins) 分钟后自动恢复",
-                "剩餘約 \(mins) 分鐘後自動恢復",
-                "Resumes in ~\(mins) min"
-            )
+            return appLanguage.f("status.resumes_in_min", String(describing: mins))
         }
-        return appLanguage.t(
-            "手动恢复前将暂停自动锁屏与解锁",
-            "手動恢復前將暫停自動鎖屏與解鎖",
-            "Auto-lock & unlock paused"
-        )
+        return appLanguage.s("status.auto_lock_unlock_paused")
     }
 
     @Published var rssiThreshold: Double {
@@ -324,19 +312,19 @@ final class MacAppController: NSObject, ObservableObject {
     private var lockedByAutoLeaveAt: Date? = nil
     private var systemSleepAssertionID: IOPMAssertionID = 0
     let logQueue = DispatchQueue(label: "com.owlock.log", qos: .utility)
-    private var lastEventMessage: (zhHans: String, zhHant: String, en: String) = ("等待中", "等待中", "Waiting")
+    private var lastEventMessage: (key: String, args: [String]) = ("status.waiting", [])
 
-    func setStatusMessage(_ zhHans: String, _ zhHant: String, _ en: String) {
-        setEventText(zhHans, zhHant, en)
+    func setStatusMessage(key: String, _ args: [String] = []) {
+        setEventText(key: key, args)
     }
 
-    func setEventText(_ zhHans: String, _ zhHant: String, _ en: String) {
-        lastEventMessage = (zhHans, zhHant, en)
-        lastEventText = appLanguage.t(zhHans, zhHant, en)
+    func setEventText(key: String, _ args: [String] = []) {
+        lastEventMessage = (key, args)
+        lastEventText = appLanguage.render(key: key, args: args)
     }
 
     private func refreshLocalizedEventText() {
-        lastEventText = appLanguage.t(lastEventMessage.zhHans, lastEventMessage.zhHant, lastEventMessage.en)
+        lastEventText = appLanguage.render(key: lastEventMessage.key, args: lastEventMessage.args)
     }
 
     private func applyAppAppearance() {
@@ -417,8 +405,8 @@ final class MacAppController: NSObject, ObservableObject {
         updaterCancellable = updater.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
-        updater.onDiagnosticLog = { [weak self] msg in
-            self?.logEvent(msg)
+        updater.onDiagnosticEvent = { [weak self] key, args, isWarn in
+            self?.logEvent(key: key, category: isWarn ? .warn : .info, args: args)
         }
         updater.onPrepareForRestart = { [weak self] in
             self?.shutdown()
@@ -448,11 +436,15 @@ final class MacAppController: NSObject, ObservableObject {
         }
         screenMonitor.onCooldownSkipped = { [weak self] remaining in
             guard let self else { return }
-            let label = self.screenMonitor.isAutoLeaveCooldown ? "自动锁屏冷却期" : "手动锁屏冷却期"
-            self.logEvent(String(format: "处于%@（剩余 %.1f 秒），暂不解锁", label, remaining))
+            let labelKey = self.screenMonitor.isAutoLeaveCooldown ? "@log.cooldown.auto" : "@log.cooldown.manual"
+            self.logEvent(
+                key: "log.cooldown.skipped",
+                category: .warn,
+                args: [labelKey, String(format: "%.1f", remaining)]
+            )
         }
         screenMonitor.onStrictManualLockBlocked = { [weak self] in
-            self?.logEvent("严格手动锁屏模式生效中：需手输密码解锁后恢复自动解锁")
+            self?.logEvent(key: "log.strict_manual_lock.blocked", category: .warn)
         }
         screenMonitor.onLockStateChanged = { [weak self] isLocked in
             guard let self else { return }
@@ -464,7 +456,7 @@ final class MacAppController: NSObject, ObservableObject {
 
             if isLocked {
                 if self.isPaused && self.pauseUntilNextLock {
-                    self.logEvent("检测到锁屏，自动结束「直到下次锁屏」暂停状态")
+                    self.logEvent(key: "log.pause.ended_on_lock", category: .info)
                     self.resumeAutomation()
                 }
                 // 仅当由“离开自动锁屏”触发（15 秒内有效）、锁屏时蓝牙未见设备、或当前距离已在远端时立即进入“待走近唤醒”状态；
@@ -488,7 +480,7 @@ final class MacAppController: NSObject, ObservableObject {
                 self.isApproachArmed = anyArmed
                 self.lockedByAutoLeaveAt = nil
                 if self.isApproachArmed && self.isApproachUnlockActive {
-                    self.logEvent("锁屏完成，走近自动亮屏解锁已就绪")
+                    self.logEvent(key: "log.approach.ready_after_lock", category: .info)
                 }
             } else {
                 self.isApproachArmed = false
@@ -533,8 +525,8 @@ final class MacAppController: NSObject, ObservableObject {
         lanCoordinator.onRelayedLost = { [weak self] fingerprint, peerHostName in
             self?.handleLanRelayedLost(fingerprint: fingerprint, peerHostName: peerHostName)
         }
-        lanCoordinator.onDiagnosticLog = { [weak self] msg in
-            self?.logEvent(msg)
+        lanCoordinator.onDiagnosticEvent = { [weak self] key, args, isWarn in
+            self?.logEvent(key: key, category: isWarn ? .warn : .info, args: args)
         }
         lanCoordinator.configure(
             discoveryEnabled: lanConflictDetectionEnabled,
@@ -671,7 +663,7 @@ final class MacAppController: NSObject, ObservableObject {
             }.value
             if reowned {
                 UserDefaults.standard.set(currentHash, forKey: defaultsKey)
-                self.logEvent("已完成新版钥匙串严格归属交接，后续锁屏自动解锁无需再次验证")
+                self.logEvent(key: "log.keychain.reowned", category: .info)
             }
         }
     }
@@ -680,7 +672,7 @@ final class MacAppController: NSObject, ObservableObject {
         if MacUnlocker.savePassword(password) {
             hasPassword = true
             UserDefaults.standard.set(MacUpdateManager.currentBundleCDHash(), forKey: Self.keychainWarmedCDHashKey)
-            setEventText("开机密码已加密保存至钥匙串", "開機密碼已加密儲存至鑰匙圈", "Password saved to Keychain")
+            setEventText(key: "status.password_saved_to_keychain")
             updateSystemSleepAssertion()
             resetAutoLockTracking()
         }
@@ -690,25 +682,17 @@ final class MacAppController: NSObject, ObservableObject {
         MacUnlocker.deletePassword()
         hasPassword = false
         UserDefaults.standard.removeObject(forKey: Self.keychainWarmedCDHashKey)
-        setEventText("已从钥匙串删除保存的开机密码", "已從鑰匙圈刪除儲存的開機密碼", "Password removed from Keychain")
-        logEvent("已从钥匙串删除保存的开机密码")
+        setEventText(key: "status.password_removed_from_keychain")
+        logEvent(key: "log.password.deleted", category: .info)
         updateSystemSleepAssertion()
         resetAutoLockTracking()
     }
 
     func testLockNow() {
         if strictManualLock {
-            setEventText(
-                "已严格手动锁屏，请手输密码解锁以恢复自动解锁",
-                "已嚴格手動鎖屏，請手輸密碼解鎖以恢復自動解鎖",
-                "Locked strictly · Enter password to resume auto-unlock"
-            )
+            setEventText(key: "status.locked_strictly_enter_password_to")
         } else {
-            setEventText(
-                "已锁屏，\(Int(cooldownSeconds)) 秒后动键鼠即可测试自动解锁",
-                "已鎖屏，\(Int(cooldownSeconds)) 秒後動鍵鼠即可測試自動解鎖",
-                "Locked · Touch key/mouse after \(Int(cooldownSeconds))s to test"
-            )
+            setEventText(key: "status.locked_touch_key_mouse_after", [String(describing: Int(cooldownSeconds))])
         }
         screenMonitor.markManualLock()
         MacUnlocker.lockScreenNow()
@@ -730,16 +714,12 @@ final class MacAppController: NSObject, ObservableObject {
                     self?.resumeAutomation()
                 }
             }
-            setEventText(
-                "已暂停感应（\(minutes) 分钟后自动恢复）",
-                "已暫停感應（\(minutes) 分鐘後自動恢復）",
-                "Paused (resumes in \(minutes) min)"
-            )
-            logEvent("已暂停自动锁屏与解锁（\(minutes) 分钟后自动恢复）")
+            setEventText(key: "status.paused_resumes_in_min", [String(describing: minutes)])
+            logEvent(key: "log.pause.timed", category: .info, args: [String(minutes)])
         } else {
             pauseUntil = nil
-            setEventText("已暂停自动锁屏与解锁", "已暫停自動鎖屏與解鎖", "Auto-lock & unlock paused")
-            logEvent("已手动暂停自动锁屏与解锁")
+            setEventText(key: "status.auto_lock_unlock_paused_2")
+            logEvent(key: "log.pause.manual", category: .info)
         }
         updateSystemSleepAssertion()
         resetAutoLockTracking()
@@ -754,12 +734,8 @@ final class MacAppController: NSObject, ObservableObject {
         pendingWakeRetryUntil = nil
         weakSignalSince = nil
 
-        setEventText(
-            "已暂停感应（下次锁屏后自动恢复）",
-            "已暫停感應（下次鎖屏後自動恢復）",
-            "Paused (resumes on next lock)"
-        )
-        logEvent("已暂停自动锁屏与解锁（直到下次锁屏）")
+        setEventText(key: "status.paused_resumes_on_next_lock")
+        logEvent(key: "log.pause.until_lock", category: .info)
         updateSystemSleepAssertion()
         resetAutoLockTracking()
     }
@@ -771,8 +747,8 @@ final class MacAppController: NSObject, ObservableObject {
         isPaused = false
         pauseUntil = nil
         pauseUntilNextLock = false
-        setEventText("已恢复自动锁屏与解锁", "已恢復自動鎖屏與解鎖", "Auto-lock & unlock resumed")
-        logEvent("已恢复自动锁屏与解锁")
+        setEventText(key: "status.auto_lock_unlock_resumed")
+        logEvent(key: "log.pause.resumed", category: .info)
         updateSystemSleepAssertion()
         resetAutoLockTracking()
     }
@@ -831,19 +807,11 @@ final class MacAppController: NSObject, ObservableObject {
             wasPhonePresentInCurrentSession = true
         }
         if singleModeDevices.count > 1 {
-            setEventText(
-                "已添加备用钥匙：\(resolvedDevice.name)（共 \(singleModeDevices.count) 台）",
-                "已新增備用鑰匙：\(resolvedDevice.name)（共 \(singleModeDevices.count) 台）",
-                "Added key: \(resolvedDevice.name) (\(singleModeDevices.count) total)"
-            )
-            logEvent("已添加备用钥匙：\(resolvedDevice.name)（当前共 \(singleModeDevices.count) 把钥匙）")
+            setEventText(key: "status.added_key_total", [String(describing: resolvedDevice.name), String(describing: singleModeDevices.count)])
+            logEvent(key: "log.device.added_backup", category: .info, args: [resolvedDevice.name, String(singleModeDevices.count)])
         } else {
-            setEventText(
-                "已绑定 \(resolvedDevice.name)",
-                "已綁定 \(resolvedDevice.name)",
-                "Bound \(resolvedDevice.name)"
-            )
-            logEvent("已绑定蓝牙钥匙：\(resolvedDevice.name)")
+            setEventText(key: "status.bound", [String(describing: resolvedDevice.name)])
+            logEvent(key: "log.device.bound", category: .info, args: [resolvedDevice.name])
         }
         updateSystemSleepAssertion()
         resetAutoLockTracking()
@@ -872,12 +840,8 @@ final class MacAppController: NSObject, ObservableObject {
         singleModeDevices[idx].name = trimmed
         saveSingleDeviceAlias(trimmed, for: targetId)
         persistSingleModeDevices()
-        setEventText(
-            "已重命名为 \(trimmed)",
-            "已重新命名為 \(trimmed)",
-            "Renamed to \(trimmed)"
-        )
-        logEvent("已重命名蓝牙钥匙为：\(trimmed)")
+        setEventText(key: "status.renamed_to", [String(describing: trimmed)])
+        logEvent(key: "log.device.renamed", category: .info, args: [trimmed])
     }
 
     private func singleDeviceAliases() -> [String: String] {
@@ -918,24 +882,16 @@ final class MacAppController: NSObject, ObservableObject {
             singleWatchdogTimer = nil
             weakSignalSince = nil
             updateSystemSleepAssertion()
-            setEventText(
-                "请选择附近的蓝牙设备",
-                "請選擇附近的藍牙裝置",
-                "Select a nearby Bluetooth device"
-            )
+            setEventText(key: "status.select_a_nearby_bluetooth_device")
             singleScanner.start()
         } else {
             let now = Date()
             currentRSSI = bestFreshFilteredSingleRSSI(now: now)
             isPhoneConnected = (currentRSSI != nil)
             isApproachArmed = singleKeyStates.values.contains { $0.isApproachArmed }
-            setEventText(
-                "已移除钥匙：\(removed.name)",
-                "已移除鑰匙：\(removed.name)",
-                "Removed key: \(removed.name)"
-            )
+            setEventText(key: "status.removed_key", [String(describing: removed.name)])
         }
-        logEvent("已移除蓝牙钥匙：\(removed.name)")
+        logEvent(key: "log.device.removed", category: .info, args: [removed.name])
     }
 
     func unbindSingleModeDevice() {
@@ -956,11 +912,7 @@ final class MacAppController: NSObject, ObservableObject {
         singleWatchdogTimer = nil
         weakSignalSince = nil
         updateSystemSleepAssertion()
-        setEventText(
-            "请选择附近的蓝牙设备",
-            "請選擇附近的藍牙裝置",
-            "Select a nearby Bluetooth device"
-        )
+        setEventText(key: "status.select_a_nearby_bluetooth_device")
         singleScanner.start()
     }
 
@@ -987,7 +939,7 @@ final class MacAppController: NSObject, ObservableObject {
         lanConflictDetectionEnabled = true
         lanSignalRelayEnabled = true
         dismissedLanConflictSignature = nil
-        logEvent("已开启同桌多机信号共享（局域网 Bonjour 协作）")
+        logEvent(key: "log.lan.relay_enabled", category: .info)
     }
 
     private func syncLanCoordinatorKeys(now: Date = Date()) {
@@ -1133,17 +1085,9 @@ final class MacAppController: NSObject, ObservableObject {
             let summary = singleModeDevices.count > 1
                 ? "\(singleModeDevices[0].name) 等 \(singleModeDevices.count) 把钥匙"
                 : singleModeDevices[0].name
-            setEventText(
-                "正在监测 \(summary)",
-                "正在監測 \(summary)",
-                "Monitoring \(summary)"
-            )
+            setEventText(key: "status.monitoring", [String(describing: summary)])
         } else {
-            setEventText(
-                "正在扫描附近蓝牙设备...",
-                "正在掃描附近藍牙裝置...",
-                "Scanning nearby devices..."
-            )
+            setEventText(key: "status.scanning_nearby_devices")
         }
         updateSystemSleepAssertion()
         resetAutoLockTracking()
@@ -1203,7 +1147,7 @@ final class MacAppController: NSObject, ObservableObject {
                         state.isApproachArmed = true
                         state.approachAwaySince = nil
                         state.consecutiveApproachHits = 0
-                        logEvent("钥匙 \(dev.name) 已离开范围，走近自动解锁已就绪")
+                        logEvent(key: "log.approach.key_away", category: .lock, args: [dev.name])
                     }
                 }
                 singleKeyStates[dev.id] = state
@@ -1256,16 +1200,16 @@ final class MacAppController: NSObject, ObservableObject {
                     && wasPhonePresentInCurrentSession
                     && !(leaveAction == .startScreenSaver && (screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()))
                     && screenMonitor.currentHardwareIdleSeconds >= requiredIdleSecondsForAutoLock {
-                    if let deferReason = autoLockDeferralReason() {
-                        logAutoLockDeferredIfNeeded(deferReason)
+                    if let deferReasonKey = autoLockDeferralReasonKey() {
+                        logAutoLockDeferredIfNeeded(deferReasonKey)
                         return
                     }
                     isApproachArmed = true
                     for key in singleKeyStates.keys {
                         singleKeyStates[key]?.linkLostAt = nil
                     }
-                    logEvent(anyKeyLinkLost ? "蓝牙链路超时断开且键鼠已空闲，已自动锁屏" : "所有钥匙已离开且键鼠已空闲，已自动锁屏")
-                    setEventText("设备已离开，已自动锁屏", "裝置已離開，已自動鎖屏", "Devices left, screen locked")
+                    logEvent(key: anyKeyLinkLost ? "log.lock.link_lost" : "log.lock.all_keys_gone", category: .lock)
+                    setEventText(key: "status.devices_left_screen_locked")
                     executeAutoLeaveLock()
                 }
             } else if let best = bestFreshFilteredSingleRSSI(now: now) {
@@ -1327,11 +1271,7 @@ final class MacAppController: NSObject, ObservableObject {
 
         if !isPhoneConnected {
             isPhoneConnected = true
-            setEventText(
-                "\(device.name) 在附近",
-                "\(device.name) 在附近",
-                "\(device.name) nearby"
-            )
+            setEventText(key: "status.nearby", [String(describing: device.name)])
         }
 
         if lockedNow {
@@ -1388,7 +1328,7 @@ final class MacAppController: NSObject, ObservableObject {
                         state.isApproachArmed = true
                         state.approachAwaySince = nil
                         state.consecutiveApproachHits = 0
-                        logEvent("检测到 \(device.name) 已持续离开桌边 (\(effectiveRSSI) dBm)，走近自动亮屏解锁已就绪")
+                        logEvent(key: "log.approach.key_sustained_away", category: .lock, args: [device.name, String(effectiveRSSI)])
                     }
                 } else {
                     state.approachAwaySince = now
@@ -1462,9 +1402,9 @@ final class MacAppController: NSObject, ObservableObject {
         let keyLabel = deviceName.map { "\($0) · " } ?? ""
         if isApproachWake {
             screenMonitor.suppressInputTrigger()
-            logEvent("走近达标 (\(keyLabel)\(rssi) dBm)，正在自动亮屏解锁...")
+            logEvent(key: "log.unlock.approach_start", category: .info, args: [keyLabel, String(rssi)])
         } else {
-            logEvent("距离达标 (\(keyLabel)\(rssi) dBm)，正在极速解锁...")
+            logEvent(key: "log.unlock.input_start", category: .info, args: [keyLabel, String(rssi)])
         }
 
         let unlockStartedAt = Date()
@@ -1481,31 +1421,18 @@ final class MacAppController: NSObject, ObservableObject {
                         self.recordDesktopUnlockStat(firstRound: attempt <= 1)
                         self.triggerReturnShortcutIfConfigured()
                         let elapsed = Date().timeIntervalSince(unlockStartedAt)
-                        let modeTag = attempt <= 1 ? "（首轮命中" : "（次轮兜底命中"
-                        let tagWithTime = modeTag + String(format: " · %.1f秒）", elapsed)
-                        self.setEventText(
-                            "已自动解锁 (\(rssi) dBm)",
-                            "已自動解鎖 (\(rssi) dBm)",
-                            "Auto-unlocked (\(rssi) dBm)"
-                        )
-                        self.logEvent("已成功解锁桌面\(tagWithTime)")
+                        let modeKey = attempt <= 1 ? "@log.unlock.tag.first_round" : "@log.unlock.tag.retry_round"
+                        self.setEventText(key: "status.auto_unlocked_dbm", [String(describing: rssi)])
+                        self.logEvent(key: "log.unlock.success", category: .unlock, args: [modeKey, String(format: "%.1f", elapsed)])
                     } else {
-                        self.setEventText(
-                            "未解开锁屏，请检查密码或权限",
-                            "未解開鎖屏，請檢查密碼或權限",
-                            "Unlock failed: check password or permission"
-                        )
-                        self.logEvent("未解开锁屏，请检查密码或权限")
+                        self.setEventText(key: "status.unlock_failed_check_password_or")
+                        self.logEvent(key: "log.unlock.failed", category: .warn)
                     }
                 }
             }
         )
         if !started {
-            setEventText(
-                "解锁失败：未找到保存的开机密码",
-                "解鎖失敗：未找到儲存的開機密碼",
-                "Unlock failed: no saved login password"
-            )
+            setEventText(key: "status.unlock_failed_no_saved_login")
         }
     }
 
@@ -1513,21 +1440,14 @@ final class MacAppController: NSObject, ObservableObject {
 
     private func handleWakeAttempt(reason: String) {
         guard isInputUnlockActive, !screenMonitor.isManualLockStrictlyBlocked else { return }
-        logEvent("检测到唤醒 (\(reason)) · 信号\(currentRSSI.map { "\($0) dBm" } ?? "无")")
+        let signalArg = currentRSSI.map { "\($0) dBm" } ?? "@log.wake.signal_none"
+        logEvent(key: "log.wake.detected", category: .info, args: [reason, signalArg])
         guard !singleModeDevices.isEmpty else {
-            setEventText(
-                "请先选择蓝牙设备",
-                "請先選擇藍牙裝置",
-                "Select a Bluetooth device first"
-            )
+            setEventText(key: "status.select_a_bluetooth_device_first")
             return
         }
         guard hasPassword else {
-            setEventText(
-                "唤醒检测到，但未设置开机密码",
-                "偵測到喚醒，但未設定開機密碼",
-                "Wake detected, but no password saved"
-            )
+            setEventText(key: "status.wake_detected_but_no_password")
             return
         }
         pendingWakeReason = reason
@@ -1538,22 +1458,13 @@ final class MacAppController: NSObject, ObservableObject {
                 // 信号刚好差一点：给 3 秒重试窗口并立即向所有钥匙补读一次，任意钥匙达标即自动解锁
                 pendingWakeRetryUntil = Date().addingTimeInterval(3.0)
                 singleScanner.readRSSINow()
-                let msg = "设备距离偏远 (\(best.device.name) \(best.rssi) dBm < \(Int(rssiThreshold)) dBm)，3 秒内达标将自动解锁"
-                setEventText(
-                    msg,
-                    "裝置距離偏遠 (\(best.device.name) \(best.rssi) dBm < \(Int(rssiThreshold)) dBm)，3 秒內達標將自動解鎖",
-                    "Device too far (\(best.device.name) \(best.rssi) dBm < \(Int(rssiThreshold)) dBm), retrying for 3s"
-                )
-                logEvent(msg)
+                setEventText(key: "log.wake.too_far", [String(describing: best.device.name), String(describing: best.rssi), String(describing: Int(rssiThreshold))])
+                logEvent(key: "log.wake.too_far", category: .warn, args: [best.device.name, String(best.rssi), String(Int(rssiThreshold))])
             }
         } else {
             pendingWakeRetryUntil = Date().addingTimeInterval(5.0)
             singleScanner.readRSSINow()
-            setEventText(
-                "屏幕已唤醒，等待蓝牙信号...",
-                "螢幕已喚醒，等待藍牙訊號...",
-                "Screen awake, waiting for BLE signal..."
-            )
+            setEventText(key: "status.screen_awake_waiting_for_ble")
         }
     }
 
@@ -1572,29 +1483,17 @@ final class MacAppController: NSObject, ObservableObject {
         if let best = bestFreshEffectiveSingleKey(maxAge: 10.0) {
             if Double(best.rssi) >= rssiThreshold {
                 recordSudoUnlockStat()
-                logEvent("已授权终端 sudo（\(best.device.name)，\(best.rssi) dBm）")
-                setEventText(
-                    "已授权终端 sudo（\(best.rssi) dBm）",
-                    "已授權終端機 sudo（\(best.rssi) dBm）",
-                    "Authorized sudo (\(best.rssi) dBm)"
-                )
+                logEvent(key: "log.sudo.authorized", category: .sudo, args: [best.device.name, String(best.rssi)])
+                setEventText(key: "status.authorized_sudo_dbm", [String(describing: best.rssi)])
                 completion(true)
             } else {
-                logEvent("sudo 拒绝：\(best.device.name) 距离偏远 (\(best.rssi) dBm < \(Int(rssiThreshold)) dBm)")
-                setEventText(
-                    "设备距离偏远 (\(best.rssi) dBm)，未授权 sudo",
-                    "裝置距離偏遠 (\(best.rssi) dBm)，未授權 sudo",
-                    "Device too far (\(best.rssi) dBm), sudo denied"
-                )
+                logEvent(key: "log.sudo.denied_far", category: .warn, args: [best.device.name, String(best.rssi), String(Int(rssiThreshold))])
+                setEventText(key: "status.device_too_far_dbm_sudo", [String(describing: best.rssi)])
                 completion(false)
             }
         } else {
-            logEvent("sudo 拒绝：所有已绑定钥匙均未在附近或信号过期")
-            setEventText(
-                "设备未在附近，sudo 已退回密码",
-                "裝置未在附近，sudo 已退回密碼",
-                "Device not nearby, sudo fell back to password"
-            )
+            logEvent(key: "log.sudo.denied_missing", category: .warn)
+            setEventText(key: "status.device_not_nearby_sudo_fell")
             completion(false)
         }
     }
@@ -1649,21 +1548,21 @@ final class MacAppController: NSObject, ObservableObject {
     }
 
     /// 检查是否因看剧/会议/演示（阻止息屏断言）或正在播放声音而暂缓自动锁屏
-    private func autoLockDeferralReason() -> String? {
+    private func autoLockDeferralReasonKey() -> String? {
         if preventLockOnDisplayAssertion && MacSystemGuard.isDisplaySleepPreventedByOtherApps() {
-            return "检测到应用正在阻止息屏（看剧/会议/演示），暂缓自动锁屏"
+            return "log.lock.deferred_display"
         }
         if preventLockOnAudioPlayback && MacSystemGuard.isAudioOutputActive() {
-            return "检测到正在播放音频，暂缓自动锁屏"
+            return "log.lock.deferred_audio"
         }
         return nil
     }
 
-    private func logAutoLockDeferredIfNeeded(_ reason: String) {
+    private func logAutoLockDeferredIfNeeded(_ reasonKey: String) {
         let now = Date()
         guard now.timeIntervalSince(lastAutoLockDeferLogAt) >= 60.0 else { return }
         lastAutoLockDeferLogAt = now
-        logEvent(reason)
+        logEvent(key: reasonKey, category: .warn)
     }
 
     /// 夜间免亮屏时段检查：仅抑制靠近自动亮屏，不影响碰键鼠解锁；日志每 10 分钟最多记录一次
@@ -1675,7 +1574,11 @@ final class MacAppController: NSObject, ObservableObject {
         let now = Date()
         if now.timeIntervalSince(lastQuietHoursSkipLogAt) >= 600.0 {
             lastQuietHoursSkipLogAt = now
-            logEvent("夜间免亮屏时段 (\(MacQuietHours.formatHour(quietStartHour))–\(MacQuietHours.formatHour(quietEndHour))) 生效中，已跳过靠近自动亮屏")
+            logEvent(
+                key: "log.quiet_hours.skipped",
+                category: .info,
+                args: [MacQuietHours.formatHour(quietStartHour), MacQuietHours.formatHour(quietEndHour)]
+            )
         }
         return true
     }
@@ -1692,7 +1595,7 @@ final class MacAppController: NSObject, ObservableObject {
         let leaveName = leaveShortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
         if !leaveName.isEmpty {
             MacShortcutsRunner.runShortcut(named: leaveName)
-            logEvent("已触发离开快捷指令：\(leaveName)")
+            logEvent(key: "log.shortcut.leave", category: .info, args: [leaveName])
         }
         screenMonitor.markAutoLeaveLock()
         MacUnlocker.performLeaveAction(leaveAction)
@@ -1718,17 +1621,13 @@ final class MacAppController: NSObject, ObservableObject {
             } else if let since = weakSignalSince,
                       Date().timeIntervalSince(since) >= autoLockDelaySeconds,
                       screenMonitor.currentHardwareIdleSeconds >= requiredIdleSecondsForAutoLock {
-                if let deferReason = autoLockDeferralReason() {
-                    logAutoLockDeferredIfNeeded(deferReason)
+                if let deferReasonKey = autoLockDeferralReasonKey() {
+                    logAutoLockDeferredIfNeeded(deferReasonKey)
                     return
                 }
                 weakSignalSince = nil
-                logEvent("信号低于阈值 (\(rssi) < \(Int(lockRssiThreshold)) dBm) 且键鼠空闲，已自动锁屏")
-                setEventText(
-                    "检测到离开 (\(rssi) dBm)，已自动锁屏",
-                    "偵測到離開 (\(rssi) dBm)，已自動鎖屏",
-                    "Left desk (\(rssi) dBm), screen locked"
-                )
+                logEvent(key: "log.lock.weak_signal", category: .lock, args: [String(rssi), String(Int(lockRssiThreshold))])
+                setEventText(key: "status.left_desk_dbm_screen_locked", [String(describing: rssi)])
                 isApproachArmed = true
                 executeAutoLeaveLock()
             }

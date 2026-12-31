@@ -19,16 +19,17 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     func optionTitle(in lang: AppLanguage) -> String {
         switch self {
         case .light:
-            return lang.t("浅色", "淺色", "Light")
+            return lang.s("common.light")
         case .dark:
-            return lang.t("深色", "深色", "Dark")
+            return lang.s("common.dark")
         case .system:
-            return lang.t("自动", "自動", "Auto")
+            return lang.s("common.auto")
         }
     }
 }
 
-enum AppLanguage: String, CaseIterable, Identifiable {
+/// 标准 `.lproj` 本地化语言管理（支持应用内免重启实时切换，新增语言只需添加 `<lang>.lproj/Localizable.strings` 并在下方增加枚举项）
+enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     case system = "system"
     case zhHans = "zh-Hans"
     case zhHant = "zh-Hant"
@@ -52,21 +53,78 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         return .en
     }
 
-    func t(_ zhHans: String, _ zhHant: String, _ en: String) -> String {
-        switch resolved {
-        case .zhHans, .system:
-            return zhHans
-        case .zhHant:
-            return zhHant
-        case .en:
-            return en
+    private nonisolated(unsafe) static var bundleCache: [String: Bundle] = [:]
+    private static let bundleCacheLock = NSLock()
+
+    private static func localizedBundle(for code: String) -> Bundle {
+        bundleCacheLock.lock()
+        defer { bundleCacheLock.unlock() }
+        if let cached = bundleCache[code] {
+            return cached
         }
+        if let path = Bundle.main.path(forResource: code, ofType: "lproj"),
+           let bundle = Bundle(path: path) {
+            bundleCache[code] = bundle
+            return bundle
+        }
+        return Bundle.main
+    }
+
+    /// 从 `.lproj/Localizable.strings` 读取文案（若社区新增语言漏翻某条 key，自动兜底回退英文再回退简体中文）
+    func s(_ key: String) -> String {
+        let missing = "__OWLOCK_MISSING__"
+        let code = resolved.rawValue
+        let primary = Self.localizedBundle(for: code).localizedString(forKey: key, value: missing, table: "Localizable")
+        if primary != missing {
+            return primary
+        }
+        if code != "en" {
+            let fallbackEn = Self.localizedBundle(for: "en").localizedString(forKey: key, value: missing, table: "Localizable")
+            if fallbackEn != missing {
+                return fallbackEn
+            }
+        }
+        if code != "zh-Hans" {
+            let fallbackZh = Self.localizedBundle(for: "zh-Hans").localizedString(forKey: key, value: missing, table: "Localizable")
+            if fallbackZh != missing {
+                return fallbackZh
+            }
+        }
+        return key
+    }
+
+    /// 安全格式化本地化模板（支持 `%1$@`、`%2$@` 任意词序调整及顺序 `%@`；参数以 `@` 开头时自动作为嵌套本地化 key 展开，绝无 C varargs 崩溃风险）
+    func render(key: String, args: [String]) -> String {
+        let template = s(key)
+        guard !args.isEmpty else { return template }
+        let resolvedArgs = args.map { arg -> String in
+            if arg.hasPrefix("@"), arg.count > 1 {
+                return s(String(arg.dropFirst()))
+            }
+            return arg
+        }
+        var output = template
+        for (idx, value) in resolvedArgs.enumerated() {
+            output = output.replacingOccurrences(of: "%\(idx + 1)$@", with: value)
+        }
+        if output.contains("%@") {
+            for value in resolvedArgs {
+                if let range = output.range(of: "%@") {
+                    output.replaceSubrange(range, with: value)
+                }
+            }
+        }
+        return output
+    }
+
+    func f(_ key: String, _ args: String...) -> String {
+        render(key: key, args: args)
     }
 
     func optionTitle(in current: AppLanguage) -> String {
         switch self {
         case .system:
-            return current.t("跟随系统", "跟隨系統", "System")
+            return current.s("common.system")
         case .zhHans:
             return "简体中文"
         case .zhHant:
@@ -78,25 +136,17 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 
     func shortDistance(for rssi: Double) -> String {
         let meters = OwlockDistance.estimatedMeters(for: rssi)
-        switch resolved {
-        case .zhHans, .system:
-            return meters < 10.0 ? String(format: "约%.1fm", meters) : String(format: "约%.0fm", meters)
-        case .zhHant:
-            return meters < 10.0 ? String(format: "約%.1fm", meters) : String(format: "約%.0fm", meters)
-        case .en:
-            return meters < 10.0 ? String(format: "~%.1fm", meters) : String(format: "~%.0fm", meters)
+        if meters < 10.0 {
+            return f("distance.short", String(format: "%.1f", meters))
         }
+        return f("distance.short_far", String(format: "%.0f", meters))
     }
 
     func distanceText(for rssi: Double) -> String {
         let meters = OwlockDistance.estimatedMeters(for: rssi)
-        switch resolved {
-        case .zhHans, .system:
-            return meters < 10.0 ? String(format: "约 %.1f 米", meters) : String(format: "约 %.0f 米", meters)
-        case .zhHant:
-            return meters < 10.0 ? String(format: "約 %.1f 公尺", meters) : String(format: "約 %.0f 公尺", meters)
-        case .en:
-            return meters < 10.0 ? String(format: "~%.1fm", meters) : String(format: "~%.0fm", meters)
+        if meters < 10.0 {
+            return f("distance.full", String(format: "%.1f", meters))
         }
+        return f("distance.full_far", String(format: "%.0f", meters))
     }
 }

@@ -25,6 +25,7 @@
 		CD30A9327BEABD42394803BF /* OwlockDistance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF07EF0DFA39C34319401F8 /* OwlockDistance.swift */; };
 		EBADBEF939463A49B91B6CAA /* MacAppController+Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B46026BFE8E3EE051494D9 /* MacAppController+Support.swift */; };
 		F8542A3F9EFEC6148DC040D1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1DB5ABD89269A2BAF8A28EF0 /* Assets.xcassets */; };
+		FD0593D8F26F736527F7DD99 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = A98F6ECF1848CF1BA839F085 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,6 +38,7 @@
 		48D24591762DF88341AEFCE1 /* MenuBarComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarComponents.swift; sourceTree = "<group>"; };
 		583417D8EA0D680FC6017847 /* MacAppController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAppController.swift; sourceTree = "<group>"; };
 		5896BF83492D770697D4F7BA /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
+		68E2136B608F66E81FFC3FEF /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		7FE47CCEA4B352A882DDD4E7 /* OwlockMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OwlockMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		98D52CDA15A8B1E0858F5FC1 /* MenuBarView+Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBarView+Settings.swift"; sourceTree = "<group>"; };
 		9B515108CF7C29E60C460B05 /* SingleModeBLEScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleModeBLEScanner.swift; sourceTree = "<group>"; };
@@ -44,8 +46,10 @@
 		AE6B7284F83277E0FE08208D /* OwlockMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwlockMacApp.swift; sourceTree = "<group>"; };
 		B03A2D18DED352201B90720C /* MacSystemGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSystemGuard.swift; sourceTree = "<group>"; };
 		B6D6612BBCAD0B8804E0A1B6 /* SudoAuthServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SudoAuthServer.swift; sourceTree = "<group>"; };
+		CA438313C89A376FF086D5F4 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		CCC92D93189F0F6EC479B3AF /* MacLanCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLanCoordinator.swift; sourceTree = "<group>"; };
 		E4B46026BFE8E3EE051494D9 /* MacAppController+Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacAppController+Support.swift"; sourceTree = "<group>"; };
+		ED27DD8E0A03B3ECD69B88E2 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		F552C0C5E7C4AA1684D2254F /* MacUnlocker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUnlocker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -56,6 +60,14 @@
 				F765A409FF4A8A28EAA5471E /* OwlockMac */,
 				884D1723F1C68DE27BFBA99E /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		5F135135F6C0AC6A294CBD10 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A98F6ECF1848CF1BA839F085 /* Localizable.strings */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		884D1723F1C68DE27BFBA99E /* Products */ = {
@@ -87,6 +99,7 @@
 				AE6B7284F83277E0FE08208D /* OwlockMacApp.swift */,
 				9B515108CF7C29E60C460B05 /* SingleModeBLEScanner.swift */,
 				B6D6612BBCAD0B8804E0A1B6 /* SudoAuthServer.swift */,
+				5F135135F6C0AC6A294CBD10 /* Resources */,
 			);
 			path = OwlockMac;
 			sourceTree = "<group>";
@@ -133,6 +146,8 @@
 			knownRegions = (
 				Base,
 				en,
+				"zh-Hans",
+				"zh-Hant",
 			);
 			mainGroup = 5E02CF60570A21721F843D70;
 			minimizedProjectReferenceProxies = 1;
@@ -152,6 +167,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F8542A3F9EFEC6148DC040D1 /* Assets.xcassets in Resources */,
+				FD0593D8F26F736527F7DD99 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -183,6 +199,19 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		A98F6ECF1848CF1BA839F085 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				68E2136B608F66E81FFC3FEF /* en */,
+				CA438313C89A376FF086D5F4 /* zh-Hans */,
+				ED27DD8E0A03B3ECD69B88E2 /* zh-Hant */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		195B0E3988829D999210F9CA /* Debug */ = {
@@ -242,7 +271,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -256,7 +285,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -324,7 +353,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -344,7 +373,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.4;
+				MARKETING_VERSION = 1.0.5;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

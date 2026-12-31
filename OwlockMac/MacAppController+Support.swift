@@ -33,11 +33,7 @@ extension MacAppController {
                     self.calibrationNearAverage = nearAvg
                     self.calibrationSamples.removeAll()
                     self.calibrationPhase = .waitingForFar
-                    self.setEventText(
-                        "已记录桌边信号 (\(nearAvg) dBm)，点开始后走远",
-                        "已記錄桌邊訊號 (\(nearAvg) dBm)，點開始後走遠",
-                        "Desk recorded (\(nearAvg) dBm). Click Start then walk away"
-                    )
+                    self.setEventText(key: "status.desk_recorded_dbm_click_start", [String(describing: nearAvg)])
                 }
             }
         }
@@ -91,12 +87,12 @@ extension MacAppController {
                     self.calibrationNearAverage = nil
                     self.calibrationPhase = .idle
                     NSSound(named: NSSound.Name("Glass"))?.play()
-                    self.setEventText(
-                        "校准完成：解锁 \(Int(suggestedUnlock)) / 锁屏 \(Int(suggestedLock)) dBm",
-                        "校準完成：解鎖 \(Int(suggestedUnlock)) / 鎖屏 \(Int(suggestedLock)) dBm",
-                        "Calibrated: Unlock \(Int(suggestedUnlock)) / Lock \(Int(suggestedLock)) dBm"
+                    self.setEventText(key: "status.calibrated_unlock_lock_dbm", [String(describing: Int(suggestedUnlock)), String(describing: Int(suggestedLock))])
+                    self.logEvent(
+                        key: "log.calibration.done",
+                        category: .info,
+                        args: [String(nearAvg), String(farAvg), String(Int(suggestedUnlock)), String(Int(suggestedLock))]
                     )
-                    self.logEvent("距离校准完成 (桌边=\(nearAvg), 远端=\(farAvg)) -> 解锁 \(Int(suggestedUnlock)) / 锁屏 \(Int(suggestedLock)) dBm")
                 }
             }
         }
@@ -111,7 +107,7 @@ extension MacAppController {
         calibrationSamples.removeAll()
         calibrationNearAverage = nil
         calibrationPhase = .idle
-        setEventText("已取消距离校准", "已取消距離校準", "Calibration cancelled")
+        setEventText(key: "status.calibration_cancelled")
     }
 
     private func medianCalibrationSample() -> Int? {
@@ -134,38 +130,105 @@ extension MacAppController {
             .appendingPathComponent("Library/Application Support/Owlock/mac_events.log")
     }
 
-    func logEvent(_ msg: String) {
-        let line = "[\(Self.logDateFormatter.string(from: Date()))] \(msg)\n"
-        guard let data = line.data(using: .utf8) else { return }
-        let url = logFileURL
+    private var structuredLogFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Owlock/mac_events.jsonl")
+    }
+
+    private struct StoredLogRecord: Codable {
+        let ts: String
+        let key: String
+        let args: [String]
+        let kind: String
+        let isKey: Bool
+    }
+
+    /// 写入结构化多语言运行日志：
+    /// - `mac_events.log`：按当前语言写入纯净人类可读文本（点击「打开原日志文件」时清爽易读）
+    /// - `mac_events.jsonl`：保存结构化事件 key 与参数，界面切换语言时所有历史日志实时翻译，且分类着色完全独立于语言文本
+    func logEvent(
+        key: String,
+        category: LogEntry.Kind = .info,
+        args: [String] = [],
+        isKeyEvent: Bool = true
+    ) {
+        let nowStr = Self.logDateFormatter.string(from: Date())
+        let rendered = appLanguage.render(key: key, args: args)
+        let plainLine = "[\(nowStr)] \(rendered)\n"
+        let record = StoredLogRecord(ts: nowStr, key: key, args: args, kind: category.rawValue, isKey: isKeyEvent)
+        let jsonLineData: Data? = (try? JSONEncoder().encode(record)).map { $0 + Data([0x0A]) }
+        let plainData = plainLine.data(using: .utf8)
+        let textURL = logFileURL
+        let jsonURL = structuredLogFileURL
+
         logQueue.async {
             let fm = FileManager.default
-            let dir = url.deletingLastPathComponent()
+            let dir = textURL.deletingLastPathComponent()
             if !fm.fileExists(atPath: dir.path) {
                 try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
             }
-            if fm.fileExists(atPath: url.path) {
-                // 日志超过 200 KB 时自动截断保留最近 500 行，防止无限增长
-                if let attrs = try? fm.attributesOfItem(atPath: url.path),
-                   let size = attrs[.size] as? Int, size > 200_000,
-                   let text = try? String(contentsOf: url, encoding: .utf8) {
-                    let trimmed = text.split(separator: "\n").suffix(500).joined(separator: "\n") + "\n" + line
-                    try? trimmed.write(to: url, atomically: true, encoding: .utf8)
-                    return
-                }
-                if let fh = try? FileHandle(forWritingTo: url) {
-                    _ = try? fh.seekToEnd()
-                    try? fh.write(contentsOf: data)
-                    try? fh.close()
-                }
-            } else {
-                try? data.write(to: url)
+            if let plainData {
+                Self.appendLogData(plainData, line: plainLine, to: textURL, maxBytes: 200_000, keepTailLines: 500)
+            }
+            if let jsonLineData, let jsonStr = String(data: jsonLineData, encoding: .utf8) {
+                Self.appendLogData(jsonLineData, line: jsonStr, to: jsonURL, maxBytes: 220_000, keepTailLines: 500)
             }
         }
     }
 
+    /// 兼容兜底：写入非模板化原始诊断文本
+    func logEvent(_ msg: String, category: LogEntry.Kind = .info, isKeyEvent: Bool = true) {
+        let nowStr = Self.logDateFormatter.string(from: Date())
+        let plainLine = "[\(nowStr)] \(msg)\n"
+        let record = StoredLogRecord(ts: nowStr, key: "", args: [msg], kind: category.rawValue, isKey: isKeyEvent)
+        let jsonLineData: Data? = (try? JSONEncoder().encode(record)).map { $0 + Data([0x0A]) }
+        let plainData = plainLine.data(using: .utf8)
+        let textURL = logFileURL
+        let jsonURL = structuredLogFileURL
+
+        logQueue.async {
+            let fm = FileManager.default
+            let dir = textURL.deletingLastPathComponent()
+            if !fm.fileExists(atPath: dir.path) {
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            if let plainData {
+                Self.appendLogData(plainData, line: plainLine, to: textURL, maxBytes: 200_000, keepTailLines: 500)
+            }
+            if let jsonLineData, let jsonStr = String(data: jsonLineData, encoding: .utf8) {
+                Self.appendLogData(jsonLineData, line: jsonStr, to: jsonURL, maxBytes: 220_000, keepTailLines: 500)
+            }
+        }
+    }
+
+    private nonisolated static func appendLogData(
+        _ data: Data,
+        line: String,
+        to url: URL,
+        maxBytes: Int,
+        keepTailLines: Int
+    ) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) {
+            if let attrs = try? fm.attributesOfItem(atPath: url.path),
+               let size = attrs[.size] as? Int, size > maxBytes,
+               let text = try? String(contentsOf: url, encoding: .utf8) {
+                let trimmed = text.split(separator: "\n").suffix(keepTailLines).joined(separator: "\n") + "\n" + line
+                try? trimmed.write(to: url, atomically: true, encoding: .utf8)
+                return
+            }
+            if let fh = try? FileHandle(forWritingTo: url) {
+                _ = try? fh.seekToEnd()
+                try? fh.write(contentsOf: data)
+                try? fh.close()
+            }
+        } else {
+            try? data.write(to: url)
+        }
+    }
+
     struct LogEntry: Identifiable, Equatable {
-        enum Kind: Equatable {
+        enum Kind: String, Equatable {
             case unlock
             case lock
             case sudo
@@ -195,25 +258,52 @@ extension MacAppController {
     }
 
     func clearLogFile() {
-        let url = logFileURL
+        let textURL = logFileURL
+        let jsonURL = structuredLogFileURL
         logQueue.sync {
             let fm = FileManager.default
-            let dir = url.deletingLastPathComponent()
+            let dir = textURL.deletingLastPathComponent()
             if !fm.fileExists(atPath: dir.path) {
                 try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
             }
-            try? "".write(to: url, atomically: true, encoding: .utf8)
+            try? "".write(to: textURL, atomically: true, encoding: .utf8)
+            try? "".write(to: jsonURL, atomically: true, encoding: .utf8)
         }
-        setEventText("运行日志已清空", "執行日誌已清空", "Logs cleared")
+        setEventText(key: "status.logs_cleared")
     }
 
-    /// 仅读取日志文件末尾最近记录（不加载全量历史），按最新在前返回
+    /// 优先从结构化多语言日志实时按当前语言渲染（切语言瞬间同步翻译全部历史记录），若尚无结构化日志则自动兼容读取旧版纯文本日志
     func loadRecentLogs(keyOnly: Bool, limit: Int = 25) -> [LogEntry] {
-        let url = logFileURL
-        let raw: String? = logQueue.sync {
-            try? String(contentsOf: url, encoding: .utf8)
+        let jsonURL = structuredLogFileURL
+        let textURL = logFileURL
+        let (jsonRaw, textRaw): (String?, String?) = logQueue.sync {
+            (try? String(contentsOf: jsonURL, encoding: .utf8),
+             try? String(contentsOf: textURL, encoding: .utf8))
         }
-        guard let raw, !raw.isEmpty else {
+
+        if let jsonRaw, !jsonRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let tailLines = jsonRaw.split(separator: "\n", omittingEmptySubsequences: true).suffix(450)
+            let decoder = JSONDecoder()
+            var entries: [LogEntry] = []
+            entries.reserveCapacity(limit)
+
+            for (offset, rawLine) in tailLines.reversed().enumerated() {
+                guard let data = rawLine.data(using: .utf8),
+                      let rec = try? decoder.decode(StoredLogRecord.self, from: data) else { continue }
+                if keyOnly && !rec.isKey { continue }
+
+                let timeText = Self.extractHMS(from: rec.ts)
+                let msg = rec.key.isEmpty
+                    ? (rec.args.first ?? "")
+                    : appLanguage.render(key: rec.key, args: rec.args)
+                let kind = LogEntry.Kind(rawValue: rec.kind) ?? .info
+                entries.append(LogEntry(id: offset, time: timeText, message: msg, kind: kind, isKeyEvent: rec.isKey))
+                if entries.count >= limit { break }
+            }
+            return entries
+        }
+
+        guard let raw = textRaw, !raw.isEmpty else {
             return []
         }
         let tailLines = raw.split(separator: "\n", omittingEmptySubsequences: true).suffix(450)
@@ -226,16 +316,7 @@ extension MacAppController {
             var msg = line
             if line.hasPrefix("["), let closeIdx = line.firstIndex(of: "]") {
                 let ts = String(line[line.index(after: line.startIndex)..<closeIdx])
-                if let spaceIdx = ts.lastIndex(of: " ") {
-                    let hms = String(ts[ts.index(after: spaceIdx)...])
-                    if let dotIdx = hms.firstIndex(of: ".") {
-                        timeText = String(hms[..<dotIdx])
-                    } else {
-                        timeText = hms
-                    }
-                } else {
-                    timeText = ts
-                }
+                timeText = Self.extractHMS(from: ts)
                 let afterBracket = line.index(after: closeIdx)
                 msg = String(line[afterBracket...]).trimmingCharacters(in: .whitespaces)
             }
@@ -250,7 +331,6 @@ extension MacAppController {
                 || msg.hasPrefix("首轮未开诊断:")
                 || msg.hasPrefix("首轮回车未生效")
             let isKey = !isNoisy
-
             if keyOnly && !isKey { continue }
 
             let kind: LogEntry.Kind
@@ -272,6 +352,17 @@ extension MacAppController {
         return entries
     }
 
+    private static func extractHMS(from ts: String) -> String {
+        if let spaceIdx = ts.lastIndex(of: " ") {
+            let hms = String(ts[ts.index(after: spaceIdx)...])
+            if let dotIdx = hms.firstIndex(of: ".") {
+                return String(hms[..<dotIdx])
+            }
+            return hms
+        }
+        return ts
+    }
+
     // MARK: - Launch at Login & PAM Command
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -282,18 +373,14 @@ extension MacAppController {
                 try SMAppService.mainApp.unregister()
             }
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            setEventText(
-                launchAtLogin ? "已开启开机自动启动" : "已关闭开机自动启动",
-                launchAtLogin ? "已開啟開機自動啟動" : "已關閉開機自動啟動",
-                launchAtLogin ? "Launch at Login enabled" : "Launch at Login disabled"
-            )
+            if launchAtLogin {
+                setEventText(key: "status.launch_at_login_enabled")
+            } else {
+                setEventText(key: "status.launch_at_login_disabled")
+            }
         } catch {
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            setEventText(
-                "开机自启设置失败：请在系统设置中检查登录项",
-                "開機自啟設定失敗：請在系統設定中檢查登入項目",
-                "Failed to update Launch at Login"
-            )
+            setEventText(key: "status.failed_to_update_launch_at")
         }
     }
 
@@ -366,19 +453,15 @@ extension MacAppController {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         MacShortcutsRunner.runShortcut(named: trimmed)
-        setEventText(
-            "已测试运行快捷指令：\(trimmed)",
-            "已測試執行捷徑：\(trimmed)",
-            "Running shortcut: \(trimmed)"
-        )
-        logEvent("手动测试快捷指令：\(trimmed)")
+        setEventText(key: "status.running_shortcut", [String(describing: trimmed)])
+        logEvent(key: "log.shortcut.test", category: .info, args: [trimmed])
     }
 
     func triggerReturnShortcutIfConfigured() {
         let name = returnShortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         MacShortcutsRunner.runShortcut(named: name)
-        logEvent("已触发回来快捷指令：\(name)")
+        logEvent(key: "log.shortcut.return", category: .info, args: [name])
     }
 
     func recordDesktopUnlockStat(firstRound: Bool) {
@@ -402,7 +485,7 @@ extension MacAppController {
     func resetUnlockStats() {
         unlockStats = UnlockStats()
         unlockStats.save()
-        setEventText("已清零本地解锁统计", "已歸零本機解鎖統計", "Local unlock stats reset")
-        logEvent("已重置本地解锁统计")
+        setEventText(key: "status.local_unlock_stats_reset")
+        logEvent(key: "log.stats.reset", category: .info)
     }
 }

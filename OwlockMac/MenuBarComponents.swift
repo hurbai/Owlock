@@ -125,7 +125,7 @@ struct SignalHistoryChart: View {
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
             HStack(spacing: 8) {
-                Text(lang.t("最近 60 秒信号", "最近 60 秒訊號", "Last 60s Signal"))
+                Text(lang.s("ui.last_60s_signal"))
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
                 Spacer()
@@ -134,7 +134,7 @@ struct SignalHistoryChart: View {
                         RoundedRectangle(cornerRadius: 1)
                             .fill(Color.green.opacity(0.75))
                             .frame(width: 8, height: 1.5)
-                        Text(lang.t("解锁", "解鎖", "Unlock"))
+                        Text(lang.s("ui.unlock"))
                     }
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
@@ -144,7 +144,7 @@ struct SignalHistoryChart: View {
                         RoundedRectangle(cornerRadius: 1)
                             .fill(Color.orange.opacity(0.8))
                             .frame(width: 8, height: 1.5)
-                        Text(lang.t("锁屏", "鎖屏", "Lock"))
+                        Text(lang.s("ui.lock"))
                     }
                     .font(.system(size: 9.5))
                     .foregroundStyle(.tertiary)
