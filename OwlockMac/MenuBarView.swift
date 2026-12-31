@@ -627,30 +627,35 @@ struct MenuBarView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Spacer()
-                Button {
-                    controller.singleFilterPhonesAndWatchesOnly.toggle()
-                } label: {
-                    Text(controller.singleFilterPhonesAndWatchesOnly
-                         ? lang.s("main.phones_watches")
-                         : lang.s("main.show_all"))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(controller.singleFilterPhonesAndWatchesOnly ? uiBlue : .secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background((controller.singleFilterPhonesAndWatchesOnly ? uiBlue : Color.primary).opacity(0.10))
-                        .clipShape(Capsule())
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 4)
+                HStack(spacing: 2) {
+                    deviceFilterSegment(
+                        title: lang.s("main.phones_watches"),
+                        selected: controller.singleFilterPhonesAndWatchesOnly
+                    ) {
+                        controller.singleFilterPhonesAndWatchesOnly = true
+                    }
+                    .help(lang.s("main.click_to_show_phones_watches"))
+
+                    deviceFilterSegment(
+                        title: lang.s("main.show_all"),
+                        selected: !controller.singleFilterPhonesAndWatchesOnly
+                    ) {
+                        controller.singleFilterPhonesAndWatchesOnly = false
+                    }
+                    .help(lang.s("main.click_to_show_all_nearby"))
                 }
-                .buttonStyle(.plain)
-                .help(controller.singleFilterPhonesAndWatchesOnly
-                      ? lang.s("main.click_to_show_all_nearby")
-                      : lang.s("main.click_to_show_phones_watches"))
+                .padding(2)
+                .background(Color.primary.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
 
                 if isBackupPicker {
                     Button(lang.s("settings.cancel")) {
                         controller.cancelAddingSingleDevice()
                     }
                     .controlSize(.small)
+                    .fixedSize()
                 }
             }
 
@@ -715,6 +720,28 @@ struct MenuBarView: View {
                 }
             }
         }
+    }
+
+    private func deviceFilterSegment(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? .primary : .secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Group {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color(nsColor: .controlBackgroundColor))
+                        }
+                    }
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func commitSingleRename(for id: UUID) {

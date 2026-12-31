@@ -132,7 +132,7 @@
 "main.pause_30_min" = "Pause 30 min";
 "main.pause_60_min" = "Pause 60 min";
 "main.paused" = "Paused";
-"main.phones_watches" = "Phones & Watches";
+"main.phones_watches" = "Phone/Watch";
 "main.remove_key" = "Remove key";
 "main.rename_device" = "Rename device";
 "main.resume" = "Resume";
@@ -144,7 +144,7 @@
 "main.shared_device_detected_on_lan" = "Shared Device Detected on LAN";
 "main.sharing_signal_with" = "Sharing \"%2$@\" signal with %1$@";
 "main.show_60s_signal_chart" = "Show 60s signal chart";
-"main.show_all" = "Show All";
+"main.show_all" = "All";
 "main.skip_auto_unlock_right_after" = "Skip auto-unlock right after manual lock";
 "main.start_away" = "Start Away";
 "main.step_1_2_keep_device" = "Step 1/2: Keep device at desk (%1$@s)";
