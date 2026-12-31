@@ -378,11 +378,11 @@ final class MacAppController: NSObject, ObservableObject {
         self.isEnabled = defaults.object(forKey: "owlock_enabled") as? Bool ?? true
         self.unlockOnApproach = defaults.object(forKey: "owlock_unlock_on_approach") as? Bool ?? true
         self.unlockOnInput = defaults.object(forKey: "owlock_unlock_on_input") as? Bool ?? true
-        self.rssiThreshold = min(-48.0, max(-87.0, defaults.object(forKey: "owlock_rssi_threshold") as? Double ?? -68))
+        self.rssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_rssi_threshold") as? Double ?? -68).rounded()))
         self.cooldownSeconds = defaults.object(forKey: "owlock_cooldown") as? Double ?? 5
         self.strictManualLock = defaults.object(forKey: "owlock_strict_manual_lock") as? Bool ?? false
         self.autoLockOnLeave = defaults.object(forKey: "owlock_auto_lock") as? Bool ?? true
-        self.lockRssiThreshold = min(-48.0, max(-87.0, defaults.object(forKey: "owlock_lock_rssi") as? Double ?? -72))
+        self.lockRssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_lock_rssi") as? Double ?? -72).rounded()))
         let savedAutoLockDelay = defaults.object(forKey: "owlock_auto_lock_delay") as? Double ?? 5.0
         self.autoLockDelaySeconds = (savedAutoLockDelay == 6.0) ? 5.0 : savedAutoLockDelay
         self.preventLockOnDisplayAssertion = defaults.object(forKey: "owlock_prevent_lock_display_assertion") as? Bool ?? false

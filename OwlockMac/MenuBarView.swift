@@ -766,7 +766,13 @@ struct MenuBarView: View {
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
-                    Slider(value: $controller.rssiThreshold, in: -87 ... -48)
+                    Slider(
+                        value: Binding(
+                            get: { controller.rssiThreshold },
+                            set: { controller.rssiThreshold = $0.rounded() }
+                        ),
+                        in: -87 ... -48
+                    )
                         .controlSize(.small)
                     HStack {
                         Text(lang.s("main.farther"))
@@ -827,7 +833,13 @@ struct MenuBarView: View {
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
-                    Slider(value: $controller.lockRssiThreshold, in: -87 ... -48)
+                    Slider(
+                        value: Binding(
+                            get: { controller.lockRssiThreshold },
+                            set: { controller.lockRssiThreshold = $0.rounded() }
+                        ),
+                        in: -87 ... -48
+                    )
                         .controlSize(.small)
                     HStack {
                         Text(lang.s("main.farther_2"))
