@@ -1043,9 +1043,32 @@ struct MenuBarView: View {
 
     private static func singleDeviceIconName(for dev: SingleModeDevice) -> String {
         let lower = dev.name.lowercased()
-        if lower.contains("watch") { return "applewatch" }
-        if lower.contains("airpods") || lower.contains("buds") || lower.contains("headphone") || lower.contains("耳机") { return "airpodspro" }
+        if lower.contains("mac mini") || lower.contains("mac-mini") || lower.contains("macmini") { return "macmini" }
+        if lower.contains("mac studio") || lower.contains("mac-studio") { return "macstudio" }
+        if lower.contains("imac") || lower.contains("mac pro") || lower.contains("desktop") || lower.contains("台式") { return "desktopcomputer" }
+        if dev.isComputer == true
+            || lower.contains("macbook")
+            || lower.contains("'s mac")
+            || lower.contains("的mac")
+            || lower.contains("的 mac")
+            || lower.contains("laptop")
+            || lower.contains("notebook")
+            || lower.contains("thinkpad")
+            || lower.contains("matebook")
+            || lower.contains("surface")
+            || lower.contains("电脑")
+            || lower.contains("電腦")
+            || lower.contains("笔记本")
+            || lower.contains("筆記本") {
+            return "laptopcomputer"
+        }
+        if lower.contains("watch") || lower.contains("手表") || lower.contains("手錶") || lower.contains("手环") || lower.contains("手環") { return "applewatch" }
+        if lower.contains("airpods") || lower.contains("buds") || lower.contains("headphone") || lower.contains("耳机") || lower.contains("耳機") { return "airpodspro" }
         if lower.contains("ipad") { return "ipad" }
+        if lower.contains("keyboard") || lower.contains("键盘") || lower.contains("鍵盤") || lower.contains("hhkb") || lower.contains("keychron") { return "keyboard" }
+        if lower.contains("mouse") || lower.contains("鼠标") || lower.contains("滑鼠") || lower.contains("trackpad") || lower.contains("触控板") || lower.contains("觸控板") { return "computermouse" }
+        if lower.contains("homepod") || lower.contains("speaker") || lower.contains("音箱") { return "hifispeaker" }
+        if lower.contains("apple tv") || lower.contains("电视") || lower.contains("電視") { return "tv" }
         if lower.contains("iphone") || dev.isAppleDevice { return "iphone.gen3" }
         return "antenna.radiowaves.left.and.right"
     }

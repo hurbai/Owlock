@@ -7,6 +7,7 @@ struct SingleModeDevice: Identifiable, Equatable, Codable {
     var name: String
     var rssi: Int
     var isAppleDevice: Bool
+    var isComputer: Bool? = nil
 }
 
 /// BLE 扫描与多钥匙主动测距器（支持多设备同时建连 readRSSI，失败自动回退被动扫描）
@@ -518,7 +519,14 @@ final class SingleModeBLEScanner: NSObject {
                 let lowerName = entry.device.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 return !excludedComputers.contains(lowerName)
             }
-            .map { $0.device }
+            .map { entry -> SingleModeDevice in
+                var dev = entry.device
+                let lowerName = dev.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if excludedComputers.contains(lowerName) {
+                    dev.isComputer = true
+                }
+                return dev
+            }
             .filter { $0.rssi > -82 && $0.rssi < 0 }
             .sorted { $0.rssi > $1.rssi }
         onDevicesUpdated?(Array(list.prefix(6)))
