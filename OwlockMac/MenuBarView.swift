@@ -544,6 +544,7 @@ struct MenuBarView: View {
                                     controller.unbindSingleModeDevice()
                                 }
                                 .controlSize(.small)
+                                .fixedSize()
                             } else {
                                 Button {
                                     if editingSingleDeviceId == dev.id {

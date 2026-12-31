@@ -39,8 +39,10 @@ extension MenuBarView {
             HStack(spacing: 8) {
                 Text(lang.s("settings.accessibility"))
                     .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if controller.isAccessibilityGranted {
                     Button {
@@ -51,6 +53,8 @@ extension MenuBarView {
                                 .font(.system(size: 11))
                             Text(lang.s("settings.granted"))
                                 .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .fixedSize()
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 8.5, weight: .semibold))
                                 .opacity(0.75)
@@ -67,6 +71,8 @@ extension MenuBarView {
                         Text(lang.s("settings.grant"))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize()
                             .padding(.horizontal, 9)
                             .padding(.vertical, 3)
                             .background(uiOrangeButtonFill)
@@ -78,12 +84,14 @@ extension MenuBarView {
 
             Divider().opacity(0.6)
 
-            // 第二行：本机钥匙串开机密码（已保存时默认收起输入框，点击「更改」才展开）
-            HStack(spacing: 6) {
+            // 第二行：本机钥匙串开机密码（已保存时默认收起输入框，点击「更新」才展开）
+            HStack(spacing: 5) {
                 Text(lang.s("settings.password"))
                     .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize()
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if controller.hasPassword {
                     Button(isEditingPassword ? lang.s("settings.cancel") : lang.s("settings.update")) {
@@ -91,7 +99,8 @@ extension MenuBarView {
                         passwordInput = ""
                         isEditingPassword.toggle()
                     }
-                    .controlSize(.small)
+                    .controlSize(.mini)
+                    .fixedSize()
                     .help(lang.s("settings.re_enter_password"))
 
                     Button(lang.s("settings.delete")) {
@@ -99,7 +108,8 @@ extension MenuBarView {
                         passwordInput = ""
                         showDeletePasswordConfirm.toggle()
                     }
-                    .controlSize(.small)
+                    .controlSize(.mini)
+                    .fixedSize()
                     .help(lang.s("settings.remove_saved_password"))
 
                     HStack(spacing: 3) {
@@ -107,6 +117,8 @@ extension MenuBarView {
                             .font(.system(size: 11))
                         Text(lang.s("settings.saved"))
                             .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize()
                         Image(systemName: "key.fill")
                             .font(.system(size: 8.5, weight: .semibold))
                             .opacity(0.75)
@@ -121,6 +133,8 @@ extension MenuBarView {
                             .font(.system(size: 11))
                         Text(lang.s("settings.not_set"))
                             .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                     .foregroundStyle(uiOrange)
                     .compositingGroup()
@@ -430,8 +444,10 @@ extension MenuBarView {
             HStack {
                 Text(lang.s("settings.appearance"))
                     .font(.system(size: 12.5, weight: .medium))
-                Spacer()
-                HStack(spacing: 10) {
+                    .lineLimit(1)
+                    .fixedSize()
+                Spacer(minLength: 4)
+                HStack(spacing: 8) {
                     ForEach(AppAppearance.allCases) { option in
                         let selected = (controller.appAppearance == option)
                         Button {
@@ -456,6 +472,8 @@ extension MenuBarView {
                                 Text(option.optionTitle(in: lang))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(selected ? .primary : .secondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
                             .contentShape(Rectangle())
                         }
