@@ -107,6 +107,7 @@ final class MacLanCoordinator {
         var subscribedKeys: Set<String>
         var buffer = Data()
         var isReady = false
+        let createdAt = Date()
         var lastDataReceivedAt = Date()
 
         init(peerId: String, peerHostName: String, endpoint: NWEndpoint, connection: NWConnection, keys: Set<String>) {
@@ -221,46 +222,65 @@ final class MacLanCoordinator {
         }
     }
 
-    /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向同局域网共享对端请求立即回传最新缓存信号，若 TCP 已僵死则立刻重建连接
+    /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向同局域网共享对端请求立即回传最新缓存信号，若 TCP 未就绪/已僵死则立刻重建连接
     func requestImmediateRefresh() {
         guard discoveryEnabled, relayEnabled else { return }
         let now = Date()
         let pingData = Data("{\"type\":\"ping\"}\n".utf8)
+        var needRecompute = false
+
         for (peerId, sub) in Array(outgoingSubscriptions) {
-            guard sub.isReady else { continue }
             let peerHolding = peers[peerId]?.connectedKeys.isEmpty == false
-            if peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 10.0 {
-                // 对端显示在线但长连接超过 10 秒无回包，判定为休眠/Wi-Fi 抖动导致的半开僵死套接字，立即重建
+            if !sub.isReady || (peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 8.0) {
                 sub.connection.cancel()
                 outgoingSubscriptions.removeValue(forKey: peerId)
-                if let peer = peers[peerId] {
-                    let overlap = Set(localKeys.map { $0.fingerprint }).intersection(peer.boundKeys)
-                    if !overlap.isEmpty {
-                        openOutgoingSubscription(peer: peer, keys: overlap)
-                    }
-                }
+                retryTimers[peerId]?.invalidate()
+                retryTimers.removeValue(forKey: peerId)
+                needRecompute = true
             } else {
                 sub.connection.send(content: pingData, completion: .idempotent)
             }
         }
+        // 若存在应共享但尚未建连的对端（例如刚退避等待中），立刻取消退避并拉起连接
+        let localFPs = Set(localKeys.map { $0.fingerprint })
+        for peer in peers.values where peer.relayEnabled && !localFPs.isDisjoint(with: peer.boundKeys) {
+            if outgoingSubscriptions[peer.id] == nil {
+                retryTimers[peer.id]?.invalidate()
+                retryTimers.removeValue(forKey: peer.id)
+                needRecompute = true
+            }
+        }
+        if needRecompute {
+            recomputeConflictsAndRelay()
+        }
     }
 
-    /// 定期巡检半开僵死 TCP 共享连接（如对端 MacBook 合盖休眠未发 TCP FIN）
+    /// 定期巡检：自动清理卡在 `.preparing/.waiting` 超过 6 秒的连接、超过 10 秒无回包的半开僵死 TCP，以及漏连的对端
     func checkConnectionHealth(now: Date = Date()) {
         guard discoveryEnabled, relayEnabled else { return }
+        var needRecompute = false
+
         for (peerId, sub) in Array(outgoingSubscriptions) {
-            guard sub.isReady else { continue }
             let peerHolding = peers[peerId]?.connectedKeys.isEmpty == false
-            if peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 12.0 {
+            let stuckUnready = !sub.isReady && now.timeIntervalSince(sub.createdAt) > 6.0
+            let zombieReady = sub.isReady && peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 10.0
+            if stuckUnready || zombieReady {
                 sub.connection.cancel()
                 outgoingSubscriptions.removeValue(forKey: peerId)
-                if let peer = peers[peerId] {
-                    let overlap = Set(localKeys.map { $0.fingerprint }).intersection(peer.boundKeys)
-                    if !overlap.isEmpty {
-                        openOutgoingSubscription(peer: peer, keys: overlap)
-                    }
-                }
+                retryTimers[peerId]?.invalidate()
+                retryTimers.removeValue(forKey: peerId)
+                needRecompute = true
             }
+        }
+
+        let localFPs = Set(localKeys.map { $0.fingerprint })
+        for peer in peers.values where peer.relayEnabled && !localFPs.isDisjoint(with: peer.boundKeys) {
+            if outgoingSubscriptions[peer.id] == nil && retryTimers[peer.id] == nil {
+                needRecompute = true
+            }
+        }
+        if needRecompute {
+            recomputeConflictsAndRelay()
         }
     }
 
@@ -596,7 +616,7 @@ final class MacLanCoordinator {
             retryTimers.removeValue(forKey: peerId)
         }
 
-        // 建立或更新需要的订阅
+        // 建立或更新需要的订阅（若某对端正处于失败退避计时中，待退避到期后再重连）
         for (peerId, target) in desired {
             if let existing = outgoingSubscriptions[peerId] {
                 if existing.subscribedKeys != target.keys {
@@ -605,6 +625,9 @@ final class MacLanCoordinator {
                         sendSubscribePacket(to: existing)
                     }
                 }
+                continue
+            }
+            if retryTimers[peerId] != nil {
                 continue
             }
             openOutgoingSubscription(peer: target.peer, keys: target.keys)
@@ -646,11 +669,19 @@ final class MacLanCoordinator {
                         self.onDiagnosticEvent?("log.lan.relay_connected", [peerHostName], false)
                     }
                     self.recomputeConflictsAndRelay()
+                case .waiting:
+                    // Apple Network.framework 在对端重启换端口 / ECONNREFUSED 时会进入 .waiting 而非 .failed，
+                    // 必须主动取消并按退避重新解析 Bonjour 端口，否则会永久僵死无套接字！
+                    current.isReady = false
+                    current.connection.cancel()
+                    self.outgoingSubscriptions.removeValue(forKey: peerId)
+                    self.scheduleRetryIfStillDesired(peerId: peerId)
+                    self.recomputeConflictsAndRelay()
                 case .failed, .cancelled:
                     current.isReady = false
                     self.outgoingSubscriptions.removeValue(forKey: peerId)
-                    self.recomputeConflictsAndRelay()
                     self.scheduleRetryIfStillDesired(peerId: peerId)
+                    self.recomputeConflictsAndRelay()
                 default:
                     break
                 }
@@ -711,7 +742,7 @@ final class MacLanCoordinator {
     private func scheduleRetryIfStillDesired(peerId: String) {
         guard discoveryEnabled, relayEnabled else { return }
         retryTimers[peerId]?.invalidate()
-        retryTimers[peerId] = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: false) { [weak self] _ in
+        retryTimers[peerId] = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.retryTimers.removeValue(forKey: peerId)
