@@ -95,7 +95,10 @@ final class SingleModeBLEScanner: NSObject {
     func setDiscoveringNewDevices(_ enabled: Bool) {
         guard isDiscoveringNewDevices != enabled else { return }
         isDiscoveringNewDevices = enabled
-        if !enabled {
+        if enabled {
+            // 重新开始扫描时仅保留已成功读到型号的记录，允许此前偶发超时的设备再次补探
+            probeAttemptedIds.formIntersection(Set(probedModels.keys))
+        } else {
             cancelAllModelProbes()
             discoveredMap.removeAll()
             onDevicesUpdated?([])
@@ -140,6 +143,7 @@ final class SingleModeBLEScanner: NSObject {
     }
 
     func clearDiscovered() {
+        probeAttemptedIds.formIntersection(Set(probedModels.keys))
         discoveredMap.removeAll()
         onDevicesUpdated?([])
     }

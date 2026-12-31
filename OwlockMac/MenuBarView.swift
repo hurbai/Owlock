@@ -1043,13 +1043,19 @@ struct MenuBarView: View {
 
     private static func singleDeviceIconName(for dev: SingleModeDevice) -> String {
         if let model = dev.hardwareModel?.lowercased(), !model.isEmpty {
-            if model.hasPrefix("macmini") { return "macmini" }
-            if model.hasPrefix("macstudio") { return "macstudio" }
-            if model.hasPrefix("imac") || model.hasPrefix("macpro") { return "desktopcomputer" }
+            // 兼容 Apple Silicon 统一编号（Mac13/14/15/16,x）与 Intel/M1 旧命名
+            let macMiniModels: Set<String> = ["mac14,3", "mac14,12", "mac16,10", "mac16,11"]
+            let macStudioModels: Set<String> = ["mac13,1", "mac13,2", "mac14,13", "mac14,14", "mac15,14", "mac16,9"]
+            let desktopMacModels: Set<String> = ["mac14,8", "mac15,4", "mac15,5", "mac16,2", "mac16,3"]
+            if model.hasPrefix("macmini") || macMiniModels.contains(model) { return "macmini" }
+            if model.hasPrefix("macstudio") || macStudioModels.contains(model) { return "macstudio" }
+            if model.hasPrefix("imac") || model.hasPrefix("macpro") || desktopMacModels.contains(model) { return "desktopcomputer" }
             if model.hasPrefix("macbook") || model.hasPrefix("mac") { return "laptopcomputer" }
             if model.hasPrefix("watch") { return "applewatch" }
             if model.hasPrefix("ipad") { return "ipad" }
             if model.hasPrefix("iphone") { return "iphone.gen3" }
+            if model.hasPrefix("appletv") { return "tv" }
+            if model.hasPrefix("audioaccessory") { return "homepod" }
         }
         let lower = dev.name.lowercased()
         if lower.contains("mac mini") || lower.contains("mac-mini") || lower.contains("macmini") { return "macmini" }
@@ -1071,14 +1077,26 @@ struct MenuBarView: View {
             || lower.contains("筆記本") {
             return "laptopcomputer"
         }
-        if lower.contains("watch") || lower.contains("手表") || lower.contains("手錶") || lower.contains("手环") || lower.contains("手環") { return "applewatch" }
-        if lower.contains("airpods") || lower.contains("buds") || lower.contains("headphone") || lower.contains("耳机") || lower.contains("耳機") { return "airpodspro" }
+        if lower.contains("watch") || lower.contains("手表") || lower.contains("手錶") || lower.contains("手环") || lower.contains("手環") || lower.contains("band") || lower.contains("garmin") || lower.contains("amazfit") || lower.contains("fitbit") || lower.contains("coros") || lower.contains("suunto") {
+            return "applewatch"
+        }
+        if lower.contains("airpods") { return "airpodspro" }
+        if lower.contains("beats") || lower.contains("sony wh") || lower.contains("headphone") || lower.contains("头戴") || lower.contains("頭戴") { return "headphones" }
+        if lower.contains("buds") || lower.contains("sony wf") || lower.contains("earbud") || lower.contains("耳机") || lower.contains("耳機") { return "airpodspro" }
         if lower.contains("ipad") { return "ipad" }
-        if lower.contains("keyboard") || lower.contains("键盘") || lower.contains("鍵盤") || lower.contains("hhkb") || lower.contains("keychron") { return "keyboard" }
-        if lower.contains("mouse") || lower.contains("鼠标") || lower.contains("滑鼠") || lower.contains("trackpad") || lower.contains("触控板") || lower.contains("觸控板") { return "computermouse" }
-        if lower.contains("homepod") || lower.contains("speaker") || lower.contains("音箱") { return "hifispeaker" }
+        if lower.contains("keyboard") || lower.contains("键盘") || lower.contains("鍵盤") || lower.contains("hhkb") || lower.contains("keychron") || lower.contains("mx keys") || lower.contains("filco") { return "keyboard" }
+        if lower.contains("mouse") || lower.contains("鼠标") || lower.contains("滑鼠") || lower.contains("trackpad") || lower.contains("触控板") || lower.contains("觸控板") || lower.contains("mx master") || lower.contains("mx anywhere") || lower.contains("triathlon") || lower.contains("logi m") { return "computermouse" }
+        if lower.contains("homepod") { return "homepod" }
+        if lower.contains("speaker") || lower.contains("音箱") || lower.contains("soundlink") || lower.contains("jbl") || lower.contains("marshall") || lower.contains("bose") { return "hifispeaker" }
         if lower.contains("apple tv") || lower.contains("电视") || lower.contains("電視") { return "tv" }
-        if lower.contains("iphone") || dev.isAppleDevice { return "iphone.gen3" }
+        let phoneKeywords = [
+            "iphone", "phone", "手机", "手機", "galaxy", "pixel", "xiaomi", "redmi",
+            "huawei", "honor", "oppo", "vivo", "oneplus", "realme", "iqoo", "meizu",
+            "nothing", "xperia"
+        ]
+        if phoneKeywords.contains(where: { lower.contains($0) }) || dev.isAppleDevice {
+            return "iphone.gen3"
+        }
         return "antenna.radiowaves.left.and.right"
     }
 
