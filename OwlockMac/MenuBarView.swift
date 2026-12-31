@@ -101,6 +101,10 @@ struct MenuBarView: View {
                         passwordCard
                     }
 
+                    if let conflict = visibleLanConflict {
+                        lanConflictBanner(conflict)
+                    }
+
                     deviceCard
                     proximityCard
                 }
@@ -299,6 +303,108 @@ struct MenuBarView: View {
     private var inRange: Bool {
         guard let rssi = controller.currentRSSI else { return false }
         return Double(rssi) >= controller.rssiThreshold
+    }
+
+    private var visibleLanConflict: MacLanCoordinator.ConflictNotice? {
+        guard controller.lanConflictDetectionEnabled else { return nil }
+        // 若正在进行局域网同桌协作，始终展示轻提示条；否则按用户是否点过忽略过滤
+        if let relaying = controller.lanConflicts.first(where: { $0.isActivelyRelaying }) {
+            return relaying
+        }
+        return controller.lanConflicts.first { notice in
+            controller.dismissedLanConflictSignature != notice.signature
+        }
+    }
+
+    private func lanConflictBanner(_ conflict: MacLanCoordinator.ConflictNotice) -> some View {
+        let deviceLabel = conflict.deviceNames.joined(separator: "、")
+        let isRelayActive = conflict.isActivelyRelaying || controller.activeLanRelayPeerName == conflict.peerHostName
+        let waitingPeerRelay = controller.lanSignalRelayEnabled && !conflict.peerRelayEnabled
+        let tint: Color = isRelayActive ? uiBlue : uiOrange
+
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: isRelayActive ? "wifi.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(tint)
+                .font(.system(size: 13.5))
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                if isRelayActive {
+                    Text(lang.t("同桌局域网协作中", "同桌區域網路協作中", "LAN Desk Collaboration Active"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(lang.t(
+                        "正与「\(conflict.peerHostName)」共享「\(deviceLabel)」信号",
+                        "正與「\(conflict.peerHostName)」共享「\(deviceLabel)」訊號",
+                        "Sharing \"\(deviceLabel)\" signal with \(conflict.peerHostName)"
+                    ))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(lang.t(
+                        conflict.peerHoldingActiveBLE ? "检测到另一台 Mac 正连接此设备" : "检测到多台 Mac 绑定同一设备",
+                        conflict.peerHoldingActiveBLE ? "偵測到另一台 Mac 正連接此裝置" : "偵測到多台 Mac 綁定同一裝置",
+                        conflict.peerHoldingActiveBLE ? "Another Mac Is Connected" : "Shared Device Detected on LAN"
+                    ))
+                    .font(.system(size: 11.5, weight: .semibold))
+
+                    Text(waitingPeerRelay
+                         ? lang.t(
+                             "已在对端「\(conflict.peerHostName)」发现「\(deviceLabel)」，请在对方设置中也开启「同桌多机信号共享」",
+                             "已在對端「\(conflict.peerHostName)」發現「\(deviceLabel)」，請在對方設定中也開啟「同桌多機訊號共享」",
+                             "Also enable \"Same-Desk Signal Sharing\" on \(conflict.peerHostName) to collaborate"
+                         )
+                         : lang.t(
+                             "局域网内的「\(conflict.peerHostName)」\(conflict.peerHoldingActiveBLE ? "正连接" : "也绑定了")「\(deviceLabel)」，可能互相抢占蓝牙",
+                             "區域網路內的「\(conflict.peerHostName)」\(conflict.peerHoldingActiveBLE ? "正連接" : "也綁定了")「\(deviceLabel)」，可能互相搶佔藍牙",
+                             "\(conflict.peerHostName) on LAN \(conflict.peerHoldingActiveBLE ? "is connected to" : "also bound") \"\(deviceLabel)\""
+                         ))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    if !controller.lanSignalRelayEnabled {
+                        HStack(spacing: 6) {
+                            Button {
+                                controller.enableLanSignalRelayFromBanner()
+                            } label: {
+                                Text(lang.t("开启同桌协作", "開啟同桌協作", "Enable Desk Sync"))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(uiBlue)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+            }
+
+            Spacer(minLength: 2)
+
+            if !isRelayActive {
+                Button {
+                    controller.dismissLanConflictNotice(conflict)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .help(lang.t("暂时忽略本次提醒", "暫時忽略本次提醒", "Dismiss for now"))
+            }
+        }
+        .padding(9)
+        .background(tint.opacity(colorScheme == .dark ? 0.16 : 0.11))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     // MARK: - Permission Banner

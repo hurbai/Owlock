@@ -8,42 +8,44 @@
 
 /* Begin PBXBuildFile section */
 		2A4520B74CB59E8843EBBD5A /* MacScreenMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 385DB81BC365458E371E035F /* MacScreenMonitor.swift */; };
-		2B3C4D5E6F708192A3B4C5D6 /* MenuBarComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B3C4D5E6F708192A3B4C5 /* MenuBarComponents.swift */; };
 		308A6CD1FD6755388DF43F4F /* MacUnlocker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F552C0C5E7C4AA1684D2254F /* MacUnlocker.swift */; };
-		36E70C8157916DB0D4A3B252 /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FBC21FFF5D0BA370D34C8FE /* KeychainHelper.swift */; };
-		4F1BCE3CED8716F83E1358DD /* OwlockDistance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 509674260EC65DEB7101352B /* OwlockDistance.swift */; };
+		38D40243F6694474C00335E8 /* MenuBarComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48D24591762DF88341AEFCE1 /* MenuBarComponents.swift */; };
+		4488B31762FFB6E0B8D28D62 /* MacSystemGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = B03A2D18DED352201B90720C /* MacSystemGuard.swift */; };
 		5035F0849CECF515BF41094A /* SudoAuthServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6D6612BBCAD0B8804E0A1B6 /* SudoAuthServer.swift */; };
 		61125168BCD6BE1368F538B2 /* MacL10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E29C84939F17B8329DDADAF /* MacL10n.swift */; };
+		791AA4D4D9E4A87AF8F38B91 /* MacLanCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCC92D93189F0F6EC479B3AF /* MacLanCoordinator.swift */; };
 		7949A3907FA210804813C407 /* SingleModeBLEScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B515108CF7C29E60C460B05 /* SingleModeBLEScanner.swift */; };
 		79C99A6695A50833745DF134 /* OwlockMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE6B7284F83277E0FE08208D /* OwlockMacApp.swift */; };
+		80C72447197E752D51E0AF2C /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5896BF83492D770697D4F7BA /* KeychainHelper.swift */; };
 		949C39F6BF1FF9188F9455F2 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F293E6C9F8C051BB4BE26D1 /* MenuBarView.swift */; };
 		9A7D2AB26C1E068E92D965A4 /* MacAppController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 583417D8EA0D680FC6017847 /* MacAppController.swift */; };
-		A4E81C39B7D24F569E102C4A /* MacSystemGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B92D48E1A350678F213B5C /* MacSystemGuard.swift */; };
-		AA11BB22CC33DD44EE55FF66 /* MacUpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11AA22BB33CC44DD55EE66FF /* MacUpdateManager.swift */; };
-		B1C2D3E4F5061728394A5B6C /* MacAppController+Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* MacAppController+Support.swift */; };
-		D1E2F30415263748596A7B8C /* MenuBarView+Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405162738495A6B7C /* MenuBarView+Settings.swift */; };
-		F102132435465768798A9BAC /* MenuBarView+Logs.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1F2031425364758697A8B9C /* MenuBarView+Logs.swift */; };
+		AFC6100C99C1BEFE92362AE7 /* MacUpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 392FBE75149ED7E0652D7881 /* MacUpdateManager.swift */; };
+		B0C4D44C17D432C7841AC5A8 /* MenuBarView+Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98D52CDA15A8B1E0858F5FC1 /* MenuBarView+Settings.swift */; };
+		C1D36884FE23FC114CD25CF1 /* MenuBarView+Logs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9AB6B5A9F30D10BDE57ACF /* MenuBarView+Logs.swift */; };
+		CD30A9327BEABD42394803BF /* OwlockDistance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF07EF0DFA39C34319401F8 /* OwlockDistance.swift */; };
+		EBADBEF939463A49B91B6CAA /* MacAppController+Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B46026BFE8E3EE051494D9 /* MacAppController+Support.swift */; };
 		F8542A3F9EFEC6148DC040D1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1DB5ABD89269A2BAF8A28EF0 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		11AA22BB33CC44DD55EE66FF /* MacUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdateManager.swift; sourceTree = "<group>"; };
-		1A2B3C4D5E6F708192A3B4C5 /* MenuBarComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarComponents.swift; sourceTree = "<group>"; };
 		1DB5ABD89269A2BAF8A28EF0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		1E9AB6B5A9F30D10BDE57ACF /* MenuBarView+Logs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBarView+Logs.swift"; sourceTree = "<group>"; };
 		2E29C84939F17B8329DDADAF /* MacL10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacL10n.swift; sourceTree = "<group>"; };
 		2F293E6C9F8C051BB4BE26D1 /* MenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarView.swift; sourceTree = "<group>"; };
 		385DB81BC365458E371E035F /* MacScreenMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacScreenMonitor.swift; sourceTree = "<group>"; };
-		509674260EC65DEB7101352B /* OwlockDistance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwlockDistance.swift; sourceTree = "<group>"; };
+		392FBE75149ED7E0652D7881 /* MacUpdateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUpdateManager.swift; sourceTree = "<group>"; };
+		48D24591762DF88341AEFCE1 /* MenuBarComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarComponents.swift; sourceTree = "<group>"; };
 		583417D8EA0D680FC6017847 /* MacAppController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAppController.swift; sourceTree = "<group>"; };
-		7FBC21FFF5D0BA370D34C8FE /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
+		5896BF83492D770697D4F7BA /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		7FE47CCEA4B352A882DDD4E7 /* OwlockMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OwlockMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		98D52CDA15A8B1E0858F5FC1 /* MenuBarView+Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBarView+Settings.swift"; sourceTree = "<group>"; };
 		9B515108CF7C29E60C460B05 /* SingleModeBLEScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleModeBLEScanner.swift; sourceTree = "<group>"; };
-		A1B2C3D4E5F60718293A4B5C /* MacAppController+Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacAppController+Support.swift"; sourceTree = "<group>"; };
+		9BF07EF0DFA39C34319401F8 /* OwlockDistance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwlockDistance.swift; sourceTree = "<group>"; };
 		AE6B7284F83277E0FE08208D /* OwlockMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwlockMacApp.swift; sourceTree = "<group>"; };
+		B03A2D18DED352201B90720C /* MacSystemGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSystemGuard.swift; sourceTree = "<group>"; };
 		B6D6612BBCAD0B8804E0A1B6 /* SudoAuthServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SudoAuthServer.swift; sourceTree = "<group>"; };
-		C1D2E3F405162738495A6B7C /* MenuBarView+Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBarView+Settings.swift"; sourceTree = "<group>"; };
-		C7B92D48E1A350678F213B5C /* MacSystemGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSystemGuard.swift; sourceTree = "<group>"; };
-		E1F2031425364758697A8B9C /* MenuBarView+Logs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBarView+Logs.swift"; sourceTree = "<group>"; };
+		CCC92D93189F0F6EC479B3AF /* MacLanCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLanCoordinator.swift; sourceTree = "<group>"; };
+		E4B46026BFE8E3EE051494D9 /* MacAppController+Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MacAppController+Support.swift"; sourceTree = "<group>"; };
 		F552C0C5E7C4AA1684D2254F /* MacUnlocker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacUnlocker.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -68,19 +70,20 @@
 			isa = PBXGroup;
 			children = (
 				1DB5ABD89269A2BAF8A28EF0 /* Assets.xcassets */,
-				7FBC21FFF5D0BA370D34C8FE /* KeychainHelper.swift */,
+				5896BF83492D770697D4F7BA /* KeychainHelper.swift */,
 				583417D8EA0D680FC6017847 /* MacAppController.swift */,
-				A1B2C3D4E5F60718293A4B5C /* MacAppController+Support.swift */,
+				E4B46026BFE8E3EE051494D9 /* MacAppController+Support.swift */,
 				2E29C84939F17B8329DDADAF /* MacL10n.swift */,
+				CCC92D93189F0F6EC479B3AF /* MacLanCoordinator.swift */,
 				385DB81BC365458E371E035F /* MacScreenMonitor.swift */,
-				C7B92D48E1A350678F213B5C /* MacSystemGuard.swift */,
+				B03A2D18DED352201B90720C /* MacSystemGuard.swift */,
 				F552C0C5E7C4AA1684D2254F /* MacUnlocker.swift */,
-				11AA22BB33CC44DD55EE66FF /* MacUpdateManager.swift */,
-				1A2B3C4D5E6F708192A3B4C5 /* MenuBarComponents.swift */,
+				392FBE75149ED7E0652D7881 /* MacUpdateManager.swift */,
+				48D24591762DF88341AEFCE1 /* MenuBarComponents.swift */,
 				2F293E6C9F8C051BB4BE26D1 /* MenuBarView.swift */,
-				E1F2031425364758697A8B9C /* MenuBarView+Logs.swift */,
-				C1D2E3F405162738495A6B7C /* MenuBarView+Settings.swift */,
-				509674260EC65DEB7101352B /* OwlockDistance.swift */,
+				1E9AB6B5A9F30D10BDE57ACF /* MenuBarView+Logs.swift */,
+				98D52CDA15A8B1E0858F5FC1 /* MenuBarView+Settings.swift */,
+				9BF07EF0DFA39C34319401F8 /* OwlockDistance.swift */,
 				AE6B7284F83277E0FE08208D /* OwlockMacApp.swift */,
 				9B515108CF7C29E60C460B05 /* SingleModeBLEScanner.swift */,
 				B6D6612BBCAD0B8804E0A1B6 /* SudoAuthServer.swift */,
@@ -119,6 +122,7 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					B0A1F05EDE618C6F32729C6B = {
+						DevelopmentTeam = "";
 						ProvisioningStyle = Manual;
 					};
 				};
@@ -158,19 +162,20 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				36E70C8157916DB0D4A3B252 /* KeychainHelper.swift in Sources */,
+				80C72447197E752D51E0AF2C /* KeychainHelper.swift in Sources */,
+				EBADBEF939463A49B91B6CAA /* MacAppController+Support.swift in Sources */,
 				9A7D2AB26C1E068E92D965A4 /* MacAppController.swift in Sources */,
-				B1C2D3E4F5061728394A5B6C /* MacAppController+Support.swift in Sources */,
 				61125168BCD6BE1368F538B2 /* MacL10n.swift in Sources */,
+				791AA4D4D9E4A87AF8F38B91 /* MacLanCoordinator.swift in Sources */,
 				2A4520B74CB59E8843EBBD5A /* MacScreenMonitor.swift in Sources */,
-				A4E81C39B7D24F569E102C4A /* MacSystemGuard.swift in Sources */,
+				4488B31762FFB6E0B8D28D62 /* MacSystemGuard.swift in Sources */,
 				308A6CD1FD6755388DF43F4F /* MacUnlocker.swift in Sources */,
-				AA11BB22CC33DD44EE55FF66 /* MacUpdateManager.swift in Sources */,
-				2B3C4D5E6F708192A3B4C5D6 /* MenuBarComponents.swift in Sources */,
+				AFC6100C99C1BEFE92362AE7 /* MacUpdateManager.swift in Sources */,
+				38D40243F6694474C00335E8 /* MenuBarComponents.swift in Sources */,
+				C1D36884FE23FC114CD25CF1 /* MenuBarView+Logs.swift in Sources */,
+				B0C4D44C17D432C7841AC5A8 /* MenuBarView+Settings.swift in Sources */,
 				949C39F6BF1FF9188F9455F2 /* MenuBarView.swift in Sources */,
-				F102132435465768798A9BAC /* MenuBarView+Logs.swift in Sources */,
-				D1E2F30415263748596A7B8C /* MenuBarView+Settings.swift in Sources */,
-				4F1BCE3CED8716F83E1358DD /* OwlockDistance.swift in Sources */,
+				CD30A9327BEABD42394803BF /* OwlockDistance.swift in Sources */,
 				79C99A6695A50833745DF134 /* OwlockMacApp.swift in Sources */,
 				7949A3907FA210804813C407 /* SingleModeBLEScanner.swift in Sources */,
 				5035F0849CECF515BF41094A /* SudoAuthServer.swift in Sources */,
@@ -188,6 +193,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = OwlockMac/Info.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Owlock 需要蓝牙权限以感应您的 iPhone 或 Apple Watch 实现近场自动解锁与离开锁屏。";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -236,7 +242,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -250,10 +256,11 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.3;
+				MARKETING_VERSION = 1.0.4;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
@@ -268,6 +275,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = OwlockMac/Info.plist;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Owlock 需要蓝牙权限以感应您的 iPhone 或 Apple Watch 实现近场自动解锁与离开锁屏。";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -316,7 +324,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -336,11 +344,12 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.3;
+				MARKETING_VERSION = 1.0.4;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;

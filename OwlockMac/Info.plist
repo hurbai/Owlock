@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_owlock._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Owlock 使用局域网 Bonjour 检测同一网络下多台 Mac 是否绑定了同一台蓝牙设备，并在您主动开启「同桌信号共享」时于局域网内同步实时信号强度（不传输任何密码）。</string>
+</dict>
+</plist>

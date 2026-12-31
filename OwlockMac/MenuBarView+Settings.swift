@@ -405,6 +405,40 @@ extension MenuBarView {
 
             Divider().opacity(0.6)
 
+            VStack(alignment: .leading, spacing: 3) {
+                toggleRow(
+                    title: lang.t("局域网多机冲突检测", "區域網路多機衝突偵測", "LAN Multi-Mac Conflict Alert"),
+                    isOn: $controller.lanConflictDetectionEnabled
+                )
+                Text(lang.t(
+                    "通过 Bonjour 发现同局域网绑定同一设备的其他 Mac 并提醒",
+                    "透過 Bonjour 發現同區域網路綁定同一裝置的其他 Mac 並提醒",
+                    "Detect other Macs on LAN bound to the same device via Bonjour"
+                ))
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if controller.lanConflictDetectionEnabled {
+                VStack(alignment: .leading, spacing: 3) {
+                    toggleRow(
+                        title: lang.t("同桌多机信号共享", "同桌多機訊號共享", "Same-Desk Signal Sharing"),
+                        isOn: $controller.lanSignalRelayEnabled
+                    )
+                    Text(lang.t(
+                        "仅适合同桌多台 Mac：双方均开启后自动共享实时信号（绝不传输密码）",
+                        "僅適合同桌多台 Mac：雙方均開啟後自動共享即時訊號（絕不傳輸密碼）",
+                        "For Macs on the same desk: share live RSSI when both opt in (no passwords sent)"
+                    ))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Divider().opacity(0.6)
+
             toggleRow(
                 title: lang.t("开机自动启动", "開機自動啟動", "Launch at Login"),
                 isOn: Binding(

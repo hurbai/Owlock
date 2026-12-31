@@ -216,6 +216,38 @@ final class MacAppController: NSObject, ObservableObject {
         didSet { UserDefaults.standard.set(sudoUnlockEnabled, forKey: "owlock_sudo_enabled") }
     }
     @Published var isSudoPamInstalled: Bool = false
+    @Published var lanConflictDetectionEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(lanConflictDetectionEnabled, forKey: "owlock_lan_conflict_enabled")
+            if !lanConflictDetectionEnabled && lanSignalRelayEnabled {
+                lanSignalRelayEnabled = false
+            }
+            lanCoordinator.configure(
+                discoveryEnabled: lanConflictDetectionEnabled,
+                relayEnabled: lanSignalRelayEnabled
+            )
+            syncLanCoordinatorKeys()
+        }
+    }
+    @Published var lanSignalRelayEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(lanSignalRelayEnabled, forKey: "owlock_lan_relay_enabled")
+            if lanSignalRelayEnabled && !lanConflictDetectionEnabled {
+                lanConflictDetectionEnabled = true
+            }
+            if !lanSignalRelayEnabled {
+                activeLanRelayPeerName = nil
+            }
+            lanCoordinator.configure(
+                discoveryEnabled: lanConflictDetectionEnabled,
+                relayEnabled: lanSignalRelayEnabled
+            )
+            syncLanCoordinatorKeys()
+        }
+    }
+    @Published var lanConflicts: [MacLanCoordinator.ConflictNotice] = []
+    @Published var dismissedLanConflictSignature: String? = nil
+    @Published var activeLanRelayPeerName: String? = nil
 
     @Published var isPaused: Bool = false
     @Published var pauseUntil: Date? = nil
@@ -256,6 +288,9 @@ final class MacAppController: NSObject, ObservableObject {
     private let screenMonitor = MacScreenMonitor()
     private let sudoServer = SudoAuthServer()
     private let singleScanner = SingleModeBLEScanner()
+    private let lanCoordinator = MacLanCoordinator()
+    private var lastLanRelayAcceptedAt: Date = .distantPast
+    private var lastPublishedActiveLocalFPs: Set<String> = []
 
     private var pendingWakeReason: String?
     private var pendingWakeRetryUntil: Date?
@@ -268,6 +303,8 @@ final class MacAppController: NSObject, ObservableObject {
         var rawRSSI: Int?
         var previousRawRSSI: Int?
         var lastSeenAt: Date?
+        /// 最近一次收到「本机真实蓝牙」信号的时间（保证本地 BLE 始终优先于局域网协作中继信号）
+        var localLastSeenAt: Date?
         var lastTrendProbeAt: Date = .distantPast
         var lastRecoveryAttemptAt: Date = .distantPast
         /// 主动连接因「链路超时」断开的时刻；之后一旦收到足够强的信号即清除
@@ -366,6 +403,8 @@ final class MacAppController: NSObject, ObservableObject {
         self.leaveShortcutName = defaults.string(forKey: "owlock_leave_shortcut") ?? ""
         self.returnShortcutName = defaults.string(forKey: "owlock_return_shortcut") ?? ""
         self.sudoUnlockEnabled = defaults.object(forKey: "owlock_sudo_enabled") as? Bool ?? false
+        self.lanConflictDetectionEnabled = defaults.object(forKey: "owlock_lan_conflict_enabled") as? Bool ?? true
+        self.lanSignalRelayEnabled = defaults.object(forKey: "owlock_lan_relay_enabled") as? Bool ?? false
 
         super.init()
 
@@ -480,6 +519,28 @@ final class MacAppController: NSObject, ObservableObject {
         }
         sudoServer.start()
 
+        lanCoordinator.onConflictsChanged = { [weak self] conflicts in
+            guard let self else { return }
+            self.lanConflicts = conflicts
+            if conflicts.isEmpty {
+                self.dismissedLanConflictSignature = nil
+                self.activeLanRelayPeerName = nil
+            }
+        }
+        lanCoordinator.onRelayedRSSI = { [weak self] fingerprint, rssi, peerHostName in
+            self?.handleLanRelayedRSSI(fingerprint: fingerprint, rssi: rssi, peerHostName: peerHostName)
+        }
+        lanCoordinator.onRelayedLost = { [weak self] fingerprint, peerHostName in
+            self?.handleLanRelayedLost(fingerprint: fingerprint, peerHostName: peerHostName)
+        }
+        lanCoordinator.onDiagnosticLog = { [weak self] msg in
+            self?.logEvent(msg)
+        }
+        lanCoordinator.configure(
+            discoveryEnabled: lanConflictDetectionEnabled,
+            relayEnabled: lanSignalRelayEnabled
+        )
+
         startSingleModeMonitoring()
         updateSingleRssiPollInterval()
         prewarmKeychainAccessAfterBinaryChangeIfNeeded()
@@ -512,6 +573,7 @@ final class MacAppController: NSObject, ObservableObject {
         singleWatchdogTimer?.invalidate()
         singleWatchdogTimer = nil
         sudoServer.stop()
+        lanCoordinator.stop()
         singleScanner.stop()
         if systemSleepAssertionID != 0 {
             IOPMAssertionRelease(systemSleepAssertionID)
@@ -754,6 +816,7 @@ final class MacAppController: NSObject, ObservableObject {
         state.rawRSSI = resolvedDevice.rssi
         state.previousRawRSSI = resolvedDevice.rssi
         state.lastSeenAt = Date()
+        state.localLastSeenAt = state.lastSeenAt
         singleKeyStates[resolvedDevice.id] = state
 
         let now = Date()
@@ -913,6 +976,76 @@ final class MacAppController: NSObject, ObservableObject {
                 UserDefaults.standard.set(data, forKey: Self.singleDeviceDefaultsKey)
             }
         }
+        syncLanCoordinatorKeys()
+    }
+
+    func dismissLanConflictNotice(_ notice: MacLanCoordinator.ConflictNotice) {
+        dismissedLanConflictSignature = notice.signature
+    }
+
+    func enableLanSignalRelayFromBanner() {
+        lanConflictDetectionEnabled = true
+        lanSignalRelayEnabled = true
+        dismissedLanConflictSignature = nil
+        logEvent("已开启同桌多机信号共享（局域网 Bonjour 协作）")
+    }
+
+    private func syncLanCoordinatorKeys(now: Date = Date()) {
+        var descriptors: [MacLanCoordinator.LocalKeyDescriptor] = []
+        var activeFPs: Set<String> = []
+        for dev in singleModeDevices {
+            guard let fp = MacLanCoordinator.fingerprint(for: dev.name) else { continue }
+            descriptors.append(.init(id: dev.id, name: dev.name, fingerprint: fp))
+            if let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
+               now.timeIntervalSince(localSeen) <= 12.0 {
+                activeFPs.insert(fp)
+            }
+        }
+        let droppedFPs = lastPublishedActiveLocalFPs.subtracting(activeFPs)
+        for fp in droppedFPs {
+            lanCoordinator.publishLocalKeyLost(fingerprint: fp)
+        }
+        lastPublishedActiveLocalFPs = activeFPs
+        lanCoordinator.updateLocalKeys(descriptors, activeLocalFingerprints: activeFPs)
+    }
+
+    private func handleLanRelayedRSSI(fingerprint: String, rssi: Int, peerHostName: String) {
+        guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
+        let now = Date()
+        for dev in singleModeDevices {
+            guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
+            // 本地真实蓝牙始终优先：若过去 4 秒内本机有真实 BLE 信号，则忽略局域网转发值
+            if let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
+               now.timeIntervalSince(localSeen) < 4.0 {
+                continue
+            }
+            lastLanRelayAcceptedAt = now
+            if activeLanRelayPeerName != peerHostName {
+                activeLanRelayPeerName = peerHostName
+            }
+            handleSingleModeSignal(deviceId: dev.id, rawRSSI: rssi, isLanRelay: true)
+        }
+    }
+
+    private func handleLanRelayedLost(fingerprint: String, peerHostName: String) {
+        guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
+        let now = Date()
+        for dev in singleModeDevices {
+            guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
+            // 仅当本机也没有本地真实蓝牙信号时，随同桌对端一起标记链路断开
+            if let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
+               now.timeIntervalSince(localSeen) < 4.0 {
+                continue
+            }
+            var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
+            if state.linkLostAt == nil {
+                state.linkLostAt = now
+                singleKeyStates[dev.id] = state
+            }
+        }
+        if activeLanRelayPeerName == peerHostName {
+            activeLanRelayPeerName = nil
+        }
     }
 
     private func loadSingleModeDevice() {
@@ -1014,6 +1147,7 @@ final class MacAppController: NSObject, ObservableObject {
         }
         updateSystemSleepAssertion()
         resetAutoLockTracking()
+        syncLanCoordinatorKeys()
     }
 
     private func startSingleWatchdog() {
@@ -1034,6 +1168,11 @@ final class MacAppController: NSObject, ObservableObject {
         }
         let now = Date()
         let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+
+        if activeLanRelayPeerName != nil, now.timeIntervalSince(lastLanRelayAcceptedAt) > 8.0 {
+            activeLanRelayPeerName = nil
+        }
+        syncLanCoordinatorKeys(now: now)
 
         // 多钥匙 OR 规则：只要任意一把钥匙最近有活跃信号，即未全部离开
         let freshestSilence: TimeInterval = singleModeDevices.compactMap { dev in
@@ -1135,7 +1274,7 @@ final class MacAppController: NSObject, ObservableObject {
         }
     }
 
-    private func handleSingleModeSignal(deviceId: UUID, rawRSSI: Int) {
+    private func handleSingleModeSignal(deviceId: UUID, rawRSSI: Int, isLanRelay: Bool = false) {
         guard let device = singleModeDevices.first(where: { $0.id == deviceId }) else { return }
         let now = Date()
         var state = singleKeyStates[deviceId] ?? SingleKeySignalState()
@@ -1145,6 +1284,19 @@ final class MacAppController: NSObject, ObservableObject {
         state.rawRSSI = rawRSSI
         state.filteredRSSI = filteredRSSI
         state.lastSeenAt = now
+        if !isLanRelay {
+            state.localLastSeenAt = now
+            if activeLanRelayPeerName != nil {
+                activeLanRelayPeerName = nil
+            }
+            if let fp = MacLanCoordinator.fingerprint(for: device.name) {
+                if !lastPublishedActiveLocalFPs.contains(fp) {
+                    singleKeyStates[deviceId] = state
+                    syncLanCoordinatorKeys(now: now)
+                }
+                lanCoordinator.publishLocalRSSI(fingerprint: fp, rssi: filteredRSSI)
+            }
+        }
         state.lastRecoveryAttemptAt = .distantPast
         if state.linkLostAt != nil, Double(max(rawRSSI, filteredRSSI)) >= lockRssiThreshold {
             state.linkLostAt = nil
@@ -1154,7 +1306,8 @@ final class MacAppController: NSObject, ObservableObject {
 
         // 功能 1：走近趋势快测 —— 锁屏待解锁状态下若信号相对上一包快速回升 >= 6 dB（但尚未触达解锁线），
         // 0.5 秒后主动补测一次 readRSSI()，不必苦等完整周期，压短揣兜/快步回桌解锁延迟
-        if lockedNow,
+        if !isLanRelay,
+           lockedNow,
            let prev = prevRaw,
            (rawRSSI - prev) >= 6,
            Double(max(rawRSSI, filteredRSSI)) < effectiveApproachUnlockThreshold(hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture),
