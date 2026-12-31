@@ -369,10 +369,14 @@ extension MenuBarView {
         }
     }
 
-    // MARK: - Sudo & System Card
+    // MARK: - Security & Multi-Mac Card
 
-    var systemCard: some View {
+    var securityAndCollaborationCard: some View {
         VStack(alignment: .leading, spacing: 9) {
+            Text(lang.s("settings.security_and_multi_mac"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
             VStack(alignment: .leading, spacing: 3) {
                 toggleRow(
                     title: lang.s("settings.strict_manual_lock"),
@@ -429,8 +433,17 @@ extension MenuBarView {
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+        .cardStyle()
+    }
 
-            Divider().opacity(0.6)
+    // MARK: - General Card
+
+    var generalCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(lang.s("settings.general"))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
 
             toggleRow(
                 title: lang.s("settings.launch_at_login"),

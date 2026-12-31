@@ -47,7 +47,8 @@ struct MenuBarView: View {
                                 passwordCard
                                 smartLockCard
                                 shortcutsCard
-                                systemCard
+                                securityAndCollaborationCard
+                                generalCard
                                 updateCard
                             }
                             Color.clear

@@ -191,6 +191,7 @@
 "settings.encrypted_locally_in_keychain" = "Encrypted locally in Keychain";
 "settings.for_auto_unlock_only_never" = "For auto-unlock only (never changes Mac password) · Local Keychain";
 "settings.for_macs_on_the_same" = "Recommended for nearby Macs: share live RSSI when both opt in (no passwords sent)";
+"settings.general" = "General";
 "settings.grant" = "Grant";
 "settings.granted" = "Granted";
 "settings.installing_and_restarting" = "Installing and restarting…";
@@ -221,6 +222,7 @@
 "settings.retry" = "Retry";
 "settings.run_pam_install_script_once" = "Run PAM install script once";
 "settings.same_desk_signal_sharing" = "LAN Signal Sharing";
+"settings.security_and_multi_mac" = "Security & Multi-Mac";
 "settings.save" = "Save";
 "settings.saved" = "Saved";
 "settings.shortcuts_automation" = "Shortcuts Automation";

@@ -191,6 +191,7 @@
 "settings.encrypted_locally_in_keychain" = "已离线加密存于本机钥匙串";
 "settings.for_auto_unlock_only_never" = "仅用于自动解锁（不会修改系统密码），离线加密存于本机钥匙串";
 "settings.for_macs_on_the_same" = "仅建议近距离多台 Mac 开启：双方均开启后自动共享实时信号（绝不传输密码）";
+"settings.general" = "通用设置";
 "settings.grant" = "去授权";
 "settings.granted" = "已授权";
 "settings.installing_and_restarting" = "正在替换并重启 Owlock…";
@@ -221,6 +222,7 @@
 "settings.retry" = "重试";
 "settings.run_pam_install_script_once" = "需运行一次 PAM 安装脚本";
 "settings.same_desk_signal_sharing" = "同局域网信号共享";
+"settings.security_and_multi_mac" = "安全与多机协作";
 "settings.save" = "保存";
 "settings.saved" = "已保存";
 "settings.shortcuts_automation" = "快捷指令联动";
