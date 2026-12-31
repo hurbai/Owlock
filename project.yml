@@ -1,0 +1,36 @@
+name: Owlock
+options:
+  bundleIdPrefix: com.hurbai.owlock
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  OwlockMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: OwlockMac
+        excludes:
+          - "*.entitlements"
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: com.hurbai.owlock.mac
+        PRODUCT_NAME: Owlock
+        CODE_SIGN_ENTITLEMENTS: OwlockMac/OwlockMac.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Owlock 需要蓝牙权限以感应您的 iPhone 或 Apple Watch 实现近场自动解锁与离开锁屏。"
+        GENERATE_INFOPLIST_FILE: YES
+    scheme:
+      testTargets: []

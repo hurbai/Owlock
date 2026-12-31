@@ -1,0 +1,211 @@
+import Foundation
+import Darwin
+
+/// 本地 Unix Domain Socket 服务端，接收 pam_owlock.so 发来的终端 sudo 鉴权请求
+final class SudoAuthServer {
+    let socketPath: String
+
+    private let handlerLock = NSLock()
+    private var _onAuthRequest: ((_ completion: @escaping (Bool) -> Void) -> Void)?
+    var onAuthRequest: ((_ completion: @escaping (Bool) -> Void) -> Void)? {
+        get {
+            handlerLock.lock()
+            defer { handlerLock.unlock() }
+            return _onAuthRequest
+        }
+        set {
+            handlerLock.lock()
+            _onAuthRequest = newValue
+            handlerLock.unlock()
+        }
+    }
+
+    private static let queueSpecificKey = DispatchSpecificKey<Void>()
+    private var serverFD: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
+    private let queue = DispatchQueue(label: "com.hurbai.owlock.sudo-server", qos: .userInteractive)
+
+    init() {
+        let uid = getuid()
+        self.socketPath = "/tmp/owlock_sudo_\(uid).sock"
+        self.queue.setSpecific(key: Self.queueSpecificKey, value: ())
+    }
+
+    deinit {
+        stop()
+    }
+
+    private func syncOnQueue(_ block: () -> Void) {
+        if DispatchQueue.getSpecific(key: Self.queueSpecificKey) != nil {
+            block()
+        } else {
+            queue.sync(execute: block)
+        }
+    }
+
+    func start() {
+        syncOnQueue {
+            stopOnQueue()
+
+            unlink(socketPath)
+
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else { return }
+
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            let pathBytes = socketPath.utf8CString
+            guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
+                close(fd)
+                return
+            }
+            withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: pathBytes.count) { dst in
+                    for i in 0..<pathBytes.count {
+                        dst[i] = pathBytes[i]
+                    }
+                }
+            }
+
+            let bindResult = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                    bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            guard bindResult == 0 else {
+                close(fd)
+                return
+            }
+
+            // 仅允许当前用户及 root (sudo PAM) 连接
+            chmod(socketPath, 0o600)
+
+            guard listen(fd, 8) == 0 else {
+                close(fd)
+                unlink(socketPath)
+                return
+            }
+
+            // 监听套接字设为非阻塞
+            let flags = fcntl(fd, F_GETFL, 0)
+            if flags >= 0 {
+                _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+            }
+
+            self.serverFD = fd
+
+            let capturedFD = fd
+            let source = DispatchSource.makeReadSource(fileDescriptor: capturedFD, queue: queue)
+            source.setEventHandler { [weak self] in
+                self?.acceptPendingConnections(from: capturedFD)
+            }
+            // cancelHandler 仅关闭旧文件描述符，绝不异步 unlink socketPath，避免误删后续 start() 新绑定的同名套接字
+            source.setCancelHandler {
+                close(capturedFD)
+            }
+            self.acceptSource = source
+            source.resume()
+        }
+    }
+
+    func stop() {
+        syncOnQueue {
+            stopOnQueue()
+        }
+    }
+
+    private func stopOnQueue() {
+        let hadActiveServer = (serverFD >= 0) || (acceptSource != nil)
+        serverFD = -1
+        if let source = acceptSource {
+            acceptSource = nil
+            source.cancel()
+        }
+        if hadActiveServer {
+            unlink(socketPath)
+        }
+    }
+
+    private func acceptPendingConnections(from listeningFD: Int32) {
+        guard serverFD == listeningFD, listeningFD >= 0 else { return }
+        while serverFD == listeningFD {
+            let clientFD = accept(listeningFD, nil, nil)
+            if clientFD < 0 {
+                if errno == EINTR {
+                    continue
+                }
+                break
+            }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else {
+                    Self.sendAndClose(fd: clientFD, response: "DENY\n")
+                    return
+                }
+                self.handleClient(fd: clientFD)
+            }
+        }
+    }
+
+    private func handleClient(fd: Int32) {
+        // Darwin 下 accept() 会继承监听套接字的 O_NONBLOCK，必须在设置 SO_RCVTIMEO 与阻塞 read() 前清除
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 {
+            _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
+        }
+
+        // 避免客户端提前 Ctrl+C 断开导致 write 触发 SIGPIPE 杀掉进程
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+
+        // 校验对端 UID：只允许 root (sudo) 或当前用户本人
+        var euid: uid_t = 0
+        var egid: gid_t = 0
+        guard getpeereid(fd, &euid, &egid) == 0,
+              (euid == 0 || euid == getuid()) else {
+            Self.sendAndClose(fd: fd, response: "DENY\n")
+            return
+        }
+
+        // 设置读取超时 1 秒，读取请求指令
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var buf = [UInt8](repeating: 0, count: 64)
+        var n: Int = 0
+        repeat {
+            n = read(fd, &buf, buf.count - 1)
+        } while n < 0 && errno == EINTR
+
+        guard n > 0,
+              let line = String(bytes: buf[0..<n], encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              line == "SUDO" else {
+            Self.sendAndClose(fd: fd, response: "DENY\n")
+            return
+        }
+
+        guard let handler = onAuthRequest else {
+            Self.sendAndClose(fd: fd, response: "DENY\n")
+            return
+        }
+
+        var responded = false
+        let lock = NSLock()
+        handler { allowed in
+            lock.lock()
+            defer { lock.unlock() }
+            guard !responded else { return }
+            responded = true
+            Self.sendAndClose(fd: fd, response: allowed ? "ALLOW\n" : "DENY\n")
+        }
+    }
+
+    private static func sendAndClose(fd: Int32, response: String) {
+        let bytes = Array(response.utf8)
+        bytes.withUnsafeBufferPointer { ptr in
+            if let base = ptr.baseAddress {
+                _ = write(fd, base, bytes.count)
+            }
+        }
+        close(fd)
+    }
+}

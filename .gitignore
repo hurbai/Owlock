@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+._*
+
+# Compiled PAM module & shared libraries
+OwlockPAM/pam_owlock.so
+*.so
+
+# Xcode & Swift build artifacts
+build/
+dist/
+DerivedData/
+xcuserdata/
+Owlock.xcodeproj/xcuserdata/
+Owlock.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
