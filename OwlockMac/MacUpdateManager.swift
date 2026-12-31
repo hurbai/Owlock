@@ -190,19 +190,39 @@ final class MacUpdateManager: NSObject, ObservableObject {
             state = .checking
         }
 
-        guard let url = Self.resolveLatestReleaseURL() else {
+        guard let baseURL = Self.resolveLatestReleaseURL() else {
             if !silent {
                 state = .failed(language.s("update.invalid_update_url"))
             }
             return
         }
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        // GitHub API 返回 `cache-control: public, max-age=60, s-maxage=60`；
+        // 手动点「检查更新」时附加时间戳查询参数 + ephemeral 会话 + no-cache 请求头，穿透本机与中间代理/CDN 缓存，保证第一次点击即拿到最新版本。
+        let url: URL
+        if !silent, var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) {
+            var items = comps.queryItems ?? []
+            items.append(URLQueryItem(name: "_t", value: String(Int(Date().timeIntervalSince1970))))
+            comps.queryItems = items
+            url = comps.url ?? baseURL
+        } else {
+            url = baseURL
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Owlock/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("no-cache, no-store, max-age=0", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+
+        let checkConfig = URLSessionConfiguration.ephemeral
+        checkConfig.urlCache = nil
+        checkConfig.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let checkSession = URLSession(configuration: checkConfig)
+        defer { checkSession.invalidateAndCancel() }
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await checkSession.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw UpdateError.network(language.s("update.invalid_server_response"))
             }
