@@ -307,9 +307,9 @@ struct MenuBarView: View {
 
     private var visibleLanConflict: MacLanCoordinator.ConflictNotice? {
         guard controller.lanConflictDetectionEnabled else { return nil }
-        // 若正在进行局域网同桌协作，始终展示轻提示条；否则按用户是否点过忽略过滤
-        if let relaying = controller.lanConflicts.first(where: { $0.isActivelyRelaying }) {
-            return relaying
+        // 若双方均已开启同局域网共享，始终以柔和蓝条展示共享状态；否则按用户是否点过忽略过滤冲突提醒
+        if let paired = controller.lanConflicts.first(where: { $0.isActivelyRelaying || (controller.lanSignalRelayEnabled && $0.peerRelayEnabled) }) {
+            return paired
         }
         return controller.lanConflicts.first { notice in
             controller.dismissedLanConflictSignature != notice.signature
@@ -318,7 +318,8 @@ struct MenuBarView: View {
 
     private func lanConflictBanner(_ conflict: MacLanCoordinator.ConflictNotice) -> some View {
         let deviceLabel = conflict.deviceNames.joined(separator: "、")
-        let isRelayActive = conflict.isActivelyRelaying || controller.activeLanRelayPeerName == conflict.peerHostName
+        let bothRelayEnabled = controller.lanSignalRelayEnabled && conflict.peerRelayEnabled
+        let isRelayActive = bothRelayEnabled || conflict.isActivelyRelaying || controller.activeLanRelayPeerName == conflict.peerHostName
         let waitingPeerRelay = controller.lanSignalRelayEnabled && !conflict.peerRelayEnabled
         let tint: Color = isRelayActive ? uiBlue : uiOrange
 

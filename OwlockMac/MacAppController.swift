@@ -225,6 +225,8 @@ final class MacAppController: NSObject, ObservableObject {
             }
             if !lanSignalRelayEnabled {
                 activeLanRelayPeerName = nil
+                lanYieldedUntil.removeAll()
+                singleScanner.setLanYieldedTargets([])
             }
             lanCoordinator.configure(
                 discoveryEnabled: lanConflictDetectionEnabled,
@@ -279,6 +281,8 @@ final class MacAppController: NSObject, ObservableObject {
     private let lanCoordinator = MacLanCoordinator()
     private var lastLanRelayAcceptedAt: Date = .distantPast
     private var lastPublishedActiveLocalFPs: Set<String> = []
+    /// 每把钥匙由局域网对端代持蓝牙连接的让渡截止时间（收到对端新鲜信号持续续期 5.5 秒，超时自动瞬间恢复本地 BLE 接管）
+    private var lanYieldedUntil: [UUID: Date] = [:]
 
     private var pendingWakeReason: String?
     private var pendingWakeRetryUntil: Date?
@@ -517,13 +521,15 @@ final class MacAppController: NSObject, ObservableObject {
             if conflicts.isEmpty {
                 self.dismissedLanConflictSignature = nil
                 self.activeLanRelayPeerName = nil
+                self.lanYieldedUntil.removeAll()
+                self.singleScanner.setLanYieldedTargets([])
             }
         }
         lanCoordinator.onPeerHostNamesChanged = { [weak self] names in
             self?.singleScanner.setExcludedLanMacNames(names)
         }
-        lanCoordinator.onRelayedRSSI = { [weak self] fingerprint, rssi, peerHostName in
-            self?.handleLanRelayedRSSI(fingerprint: fingerprint, rssi: rssi, peerHostName: peerHostName)
+        lanCoordinator.onRelayedRSSI = { [weak self] fingerprint, rssi, peerHostName, peerId in
+            self?.handleLanRelayedRSSI(fingerprint: fingerprint, rssi: rssi, peerHostName: peerHostName, peerId: peerId)
         }
         lanCoordinator.onRelayedLost = { [weak self] fingerprint, peerHostName in
             self?.handleLanRelayedLost(fingerprint: fingerprint, peerHostName: peerHostName)
@@ -964,30 +970,42 @@ final class MacAppController: NSObject, ObservableObject {
         lanCoordinator.updateLocalKeys(descriptors, activeLocalFingerprints: activeFPs)
     }
 
-    private func handleLanRelayedRSSI(fingerprint: String, rssi: Int, peerHostName: String) {
+    private func handleLanRelayedRSSI(fingerprint: String, rssi: Int, peerHostName: String, peerId: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
         let now = Date()
+        var yieldChanged = false
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
-            // 本地真实蓝牙始终优先：若过去 4 秒内本机有真实 BLE 信号，则忽略局域网转发值
-            if let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
-               now.timeIntervalSince(localSeen) < 4.0 {
+            let hasFreshLocalBLE = singleKeyStates[dev.id]?.localLastSeenAt.map { now.timeIntervalSince($0) < 4.0 } ?? false
+            // 若本机本地蓝牙已断流，或双方同时连上但按确定性仲裁应由对端持有主蓝牙，则本机主动让渡 cm.connect 并采用对端实时信号
+            if hasFreshLocalBLE && !lanCoordinator.shouldYieldBLE(toPeerId: peerId) {
                 continue
             }
+            if lanYieldedUntil[dev.id] == nil {
+                yieldChanged = true
+            }
+            lanYieldedUntil[dev.id] = now.addingTimeInterval(5.5)
             lastLanRelayAcceptedAt = now
             if activeLanRelayPeerName != peerHostName {
                 activeLanRelayPeerName = peerHostName
             }
             handleSingleModeSignal(deviceId: dev.id, rawRSSI: rssi, isLanRelay: true)
         }
+        if yieldChanged {
+            refreshLanYieldedTargets(now: now)
+        }
     }
 
     private func handleLanRelayedLost(fingerprint: String, peerHostName: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
         let now = Date()
+        var yieldChanged = false
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
-            // 仅当本机也没有本地真实蓝牙信号时，随同桌对端一起标记链路断开
+            if lanYieldedUntil.removeValue(forKey: dev.id) != nil {
+                yieldChanged = true
+            }
+            // 仅当本机也没有本地真实蓝牙信号时，随同局域网对端一起标记链路断开
             if let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
                now.timeIntervalSince(localSeen) < 4.0 {
                 continue
@@ -998,9 +1016,22 @@ final class MacAppController: NSObject, ObservableObject {
                 singleKeyStates[dev.id] = state
             }
         }
+        if yieldChanged {
+            refreshLanYieldedTargets(now: now)
+        }
         if activeLanRelayPeerName == peerHostName {
             activeLanRelayPeerName = nil
         }
+    }
+
+    private func refreshLanYieldedTargets(now: Date = Date()) {
+        guard lanConflictDetectionEnabled, lanSignalRelayEnabled else {
+            lanYieldedUntil.removeAll()
+            singleScanner.setLanYieldedTargets([])
+            return
+        }
+        lanYieldedUntil = lanYieldedUntil.filter { $0.value > now }
+        singleScanner.setLanYieldedTargets(Set(lanYieldedUntil.keys))
     }
 
     private func loadSingleModeDevice() {
@@ -1119,6 +1150,7 @@ final class MacAppController: NSObject, ObservableObject {
         if activeLanRelayPeerName != nil, now.timeIntervalSince(lastLanRelayAcceptedAt) > 8.0 {
             activeLanRelayPeerName = nil
         }
+        refreshLanYieldedTargets(now: now)
         syncLanCoordinatorKeys(now: now)
 
         // 多钥匙 OR 规则：只要任意一把钥匙最近有活跃信号，即未全部离开

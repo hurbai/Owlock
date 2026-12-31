@@ -51,9 +51,14 @@ final class MacLanCoordinator {
 
     var onConflictsChanged: (([ConflictNotice]) -> Void)?
     var onPeerHostNamesChanged: ((Set<String>) -> Void)?
-    var onRelayedRSSI: ((String, Int, String) -> Void)?
+    var onRelayedRSSI: ((String, Int, String, String) -> Void)?
     var onRelayedLost: ((String, String) -> Void)?
     var onDiagnosticEvent: ((String, [String], Bool) -> Void)?
+
+    /// 确定性主从仲裁：若两台 Mac 同时意外连上同一台 iPhone，instanceId 较大者主动让渡蓝牙给较小者，避免双双互抢也杜绝互相谦让
+    func shouldYieldBLE(toPeerId peerId: String) -> Bool {
+        instanceId > peerId
+    }
 
     // MARK: - Configuration & State
 
@@ -636,7 +641,7 @@ final class MacLanCoordinator {
                   let fp = obj["fp"] as? String else { continue }
 
             if type == "rssi", let rssi = obj["rssi"] as? Int, (-110...0).contains(rssi) {
-                onRelayedRSSI?(fp, rssi, sub.peerHostName)
+                onRelayedRSSI?(fp, rssi, sub.peerHostName, sub.peerId)
             } else if type == "lost" {
                 onRelayedLost?(fp, sub.peerHostName)
             }

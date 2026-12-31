@@ -19,6 +19,8 @@ final class SingleModeBLEScanner: NSObject {
     var onLinkLost: ((UUID) -> Void)?
 
     private(set) var targetDeviceIds: Set<UUID> = []
+    /// 已由同局域网其他 Mac 接管蓝牙连接并通过局域网实时共享信号的钥匙 ID（本机暂停对其 cm.connect，彻底杜绝双 Mac 互抢蓝牙导致双双掉线）
+    private(set) var lanYieldedTargetIds: Set<UUID> = []
     private(set) var isDiscoveringNewDevices: Bool = false
     private(set) var filterPhonesAndWatchesOnly: Bool = true
 
@@ -55,6 +57,7 @@ final class SingleModeBLEScanner: NSObject {
     func setTargets(_ ids: Set<UUID>) {
         let removed = targetDeviceIds.subtracting(ids)
         targetDeviceIds = ids
+        lanYieldedTargetIds.formIntersection(ids)
 
         for id in removed {
             disconnectPeripheral(id: id)
@@ -139,6 +142,25 @@ final class SingleModeBLEScanner: NSObject {
         emitSortedDevices(force: true)
     }
 
+    /// 设置由局域网对端代持蓝牙连接的钥匙集合：让渡中的钥匙主动断开并暂停本地 cm.connect，对端失联时瞬间恢复本地接管
+    func setLanYieldedTargets(_ ids: Set<UUID>) {
+        let valid = ids.intersection(targetDeviceIds)
+        guard lanYieldedTargetIds != valid else { return }
+        let newlyYielded = valid.subtracting(lanYieldedTargetIds)
+        let resumed = lanYieldedTargetIds.subtracting(valid)
+        lanYieldedTargetIds = valid
+
+        for id in newlyYielded {
+            disconnectPeripheral(id: id)
+        }
+        if isActive {
+            for id in resumed {
+                connectToTargetIfPossible(id: id)
+            }
+            syncScanState()
+        }
+    }
+
     private func refreshBluetoothComputerNamesIfNeeded() {
         let now = Date()
         guard now.timeIntervalSince(lastComputerCacheRefreshAt) >= 30.0 else { return }
@@ -181,13 +203,13 @@ final class SingleModeBLEScanner: NSObject {
         )
     }
 
-    /// 所有已绑定钥匙均已建立主动连接且未在添加新设备时，暂停泛扫描以节省蓝牙射频与 CPU
+    /// 所有已绑定钥匙均已建立主动连接（或正由同局域网对端代持共享）且未在添加新设备时，暂停泛扫描以节省蓝牙射频与 CPU
     private func syncScanState() {
         guard isActive, let cm = centralManager, cm.state == .poweredOn else { return }
-        let allConnected = !targetDeviceIds.isEmpty && targetDeviceIds.allSatisfy {
-            activePeripherals[$0]?.state == .connected
+        let allSatisfied = !targetDeviceIds.isEmpty && targetDeviceIds.allSatisfy {
+            activePeripherals[$0]?.state == .connected || lanYieldedTargetIds.contains($0)
         }
-        if allConnected && !isDiscoveringNewDevices {
+        if allSatisfied && !isDiscoveringNewDevices {
             if cm.isScanning {
                 cm.stopScan()
             }
@@ -197,7 +219,10 @@ final class SingleModeBLEScanner: NSObject {
     }
 
     private func connectToTargetIfPossible(id: UUID) {
-        guard isActive, let cm = centralManager, cm.state == .poweredOn else { return }
+        guard isActive,
+              !lanYieldedTargetIds.contains(id),
+              let cm = centralManager,
+              cm.state == .poweredOn else { return }
         if let existing = activePeripherals[id] {
             if existing.state == .connected {
                 startRssiPolling(immediate: false)
@@ -280,7 +305,8 @@ final class SingleModeBLEScanner: NSObject {
         guard isActive,
               let cm = centralManager,
               cm.state == .poweredOn,
-              targetDeviceIds.contains(id) else { return }
+              targetDeviceIds.contains(id),
+              !lanYieldedTargetIds.contains(id) else { return }
 
         if let existing = activePeripherals[id] {
             switch existing.state {
@@ -673,6 +699,9 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
             guard let self, self.isActive else { return }
 
             if self.targetDeviceIds.contains(id) {
+                if self.lanYieldedTargetIds.contains(id) {
+                    return
+                }
                 self.peripheralCache[id] = peripheral
                 self.onTargetSignal?(id, rssiVal)
                 // 仅当设备信号较近 (>= -78 dBm) 时立刻清零退避并抢连；远端边缘弱信号遵守 2s→5s→10s 退避，避免反复加密握手失败
