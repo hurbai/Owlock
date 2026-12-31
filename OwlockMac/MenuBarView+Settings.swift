@@ -85,13 +85,13 @@ extension MenuBarView {
             Divider().opacity(0.6)
 
             // 第二行：本机钥匙串开机密码（已保存时默认收起输入框，点击「更新」才展开）
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Text(lang.s("settings.password"))
                     .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
                     .fixedSize()
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
 
                 if controller.hasPassword {
                     Button(isEditingPassword ? lang.s("settings.cancel") : lang.s("settings.update")) {
@@ -99,7 +99,7 @@ extension MenuBarView {
                         passwordInput = ""
                         isEditingPassword.toggle()
                     }
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .fixedSize()
                     .help(lang.s("settings.re_enter_password"))
 
@@ -108,11 +108,11 @@ extension MenuBarView {
                         passwordInput = ""
                         showDeletePasswordConfirm.toggle()
                     }
-                    .controlSize(.mini)
+                    .controlSize(.small)
                     .fixedSize()
                     .help(lang.s("settings.remove_saved_password"))
 
-                    HStack(spacing: 3) {
+                    HStack(spacing: 2.5) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11))
                         Text(lang.s("settings.saved"))
@@ -125,7 +125,6 @@ extension MenuBarView {
                     }
                     .foregroundStyle(uiGreen)
                     .compositingGroup()
-                    .padding(.leading, 2)
                     .help(lang.s("settings.encrypted_locally_in_keychain"))
                 } else {
                     HStack(spacing: 3) {
