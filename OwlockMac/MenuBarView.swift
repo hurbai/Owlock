@@ -1042,6 +1042,15 @@ struct MenuBarView: View {
     // MARK: - Helpers
 
     private static func singleDeviceIconName(for dev: SingleModeDevice) -> String {
+        if let model = dev.hardwareModel?.lowercased(), !model.isEmpty {
+            if model.hasPrefix("macmini") { return "macmini" }
+            if model.hasPrefix("macstudio") { return "macstudio" }
+            if model.hasPrefix("imac") || model.hasPrefix("macpro") { return "desktopcomputer" }
+            if model.hasPrefix("macbook") || model.hasPrefix("mac") { return "laptopcomputer" }
+            if model.hasPrefix("watch") { return "applewatch" }
+            if model.hasPrefix("ipad") { return "ipad" }
+            if model.hasPrefix("iphone") { return "iphone.gen3" }
+        }
         let lower = dev.name.lowercased()
         if lower.contains("mac mini") || lower.contains("mac-mini") || lower.contains("macmini") { return "macmini" }
         if lower.contains("mac studio") || lower.contains("mac-studio") { return "macstudio" }
