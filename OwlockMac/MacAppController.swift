@@ -391,7 +391,7 @@ final class MacAppController: NSObject, ObservableObject {
         self.leaveShortcutName = defaults.string(forKey: "owlock_leave_shortcut") ?? ""
         self.returnShortcutName = defaults.string(forKey: "owlock_return_shortcut") ?? ""
         self.sudoUnlockEnabled = defaults.object(forKey: "owlock_sudo_enabled") as? Bool ?? false
-        self.lanConflictDetectionEnabled = defaults.object(forKey: "owlock_lan_conflict_enabled") as? Bool ?? true
+        self.lanConflictDetectionEnabled = defaults.object(forKey: "owlock_lan_conflict_enabled") as? Bool ?? false
         self.lanSignalRelayEnabled = defaults.object(forKey: "owlock_lan_relay_enabled") as? Bool ?? false
 
         super.init()
