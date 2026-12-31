@@ -999,25 +999,20 @@ final class MacAppController: NSObject, ObservableObject {
     private func handleLanRelayedLost(fingerprint: String, peerHostName: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
         let now = Date()
-        var yieldChanged = false
+        var resumedIds: [UUID] = []
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
             if lanYieldedUntil.removeValue(forKey: dev.id) != nil {
-                yieldChanged = true
+                resumedIds.append(dev.id)
             }
-            // 仅当本机也没有本地真实蓝牙信号时，随同局域网对端一起标记链路断开
-            if let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
-               now.timeIntervalSince(localSeen) < 4.0 {
-                continue
-            }
-            var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
-            if state.linkLostAt == nil {
-                state.linkLostAt = now
-                singleKeyStates[dev.id] = state
-            }
+            // 绝不把对端失联（如 MacBook 合盖休眠/蓝牙短暂抖动）直接记为本机 linkLostAt 导致 5 秒误锁：
+            // 改为立即解除蓝牙让渡并唤醒本机真实 BLE 接管；若手机确已离桌，本机常规静默超时会自然锁屏。
         }
-        if yieldChanged {
+        if !resumedIds.isEmpty {
             refreshLanYieldedTargets(now: now)
+            for id in resumedIds {
+                singleScanner.recoverTarget(id: id, forceReconnect: true)
+            }
         }
         if activeLanRelayPeerName == peerHostName {
             activeLanRelayPeerName = nil
@@ -1151,6 +1146,7 @@ final class MacAppController: NSObject, ObservableObject {
             activeLanRelayPeerName = nil
         }
         refreshLanYieldedTargets(now: now)
+        lanCoordinator.checkConnectionHealth(now: now)
         syncLanCoordinatorKeys(now: now)
 
         // 多钥匙 OR 规则：只要任意一把钥匙最近有活跃信号，即未全部离开
@@ -1478,7 +1474,8 @@ final class MacAppController: NSObject, ObservableObject {
 
     private func handleWakeAttempt(reason: String) {
         guard isInputUnlockActive, !screenMonitor.isManualLockStrictlyBlocked else { return }
-        let signalArg = currentRSSI.map { "\($0) dBm" } ?? "@log.wake.signal_none"
+        let freshBest = bestFreshEffectiveSingleKey(maxAge: 6.0)
+        let signalArg = freshBest.map { "\($0.rssi) dBm" } ?? "@log.wake.signal_none"
         logEvent(key: "log.wake.detected", category: .info, args: [reason, signalArg])
         guard !singleModeDevices.isEmpty else {
             setEventText(key: "status.select_a_bluetooth_device_first")
@@ -1489,18 +1486,25 @@ final class MacAppController: NSObject, ObservableObject {
             return
         }
         pendingWakeReason = reason
-        if let best = bestFreshEffectiveSingleKey(maxAge: 6.0) {
+        if let best = freshBest {
             if Double(best.rssi) >= rssiThreshold {
                 performSingleModeUnlock(rssi: best.rssi, deviceName: best.device.name, isApproachWake: false)
             } else {
                 // 信号刚好差一点：给 3 秒重试窗口并立即向所有钥匙补读一次，任意钥匙达标即自动解锁
                 pendingWakeRetryUntil = Date().addingTimeInterval(3.0)
                 singleScanner.readRSSINow()
+                lanCoordinator.requestImmediateRefresh()
                 setEventText(key: "log.wake.too_far", [String(describing: best.device.name), String(describing: best.rssi), String(describing: Int(rssiThreshold))])
                 logEvent(key: "log.wake.too_far", category: .warn, args: [best.device.name, String(best.rssi), String(Int(rssiThreshold))])
             }
         } else {
             pendingWakeRetryUntil = Date().addingTimeInterval(5.0)
+            // 若暂无 6 秒内新鲜信号，同时向局域网共享对端请求立即回传，并解除让渡让本机 BLE 立刻补扫抢连
+            if !lanYieldedUntil.isEmpty {
+                lanYieldedUntil.removeAll()
+                singleScanner.setLanYieldedTargets([])
+            }
+            lanCoordinator.requestImmediateRefresh()
             singleScanner.readRSSINow()
             setEventText(key: "status.screen_awake_waiting_for_ble")
         }

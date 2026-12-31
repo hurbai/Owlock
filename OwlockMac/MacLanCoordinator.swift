@@ -107,6 +107,7 @@ final class MacLanCoordinator {
         var subscribedKeys: Set<String>
         var buffer = Data()
         var isReady = false
+        var lastDataReceivedAt = Date()
 
         init(peerId: String, peerHostName: String, endpoint: NWEndpoint, connection: NWConnection, keys: Set<String>) {
             self.peerId = peerId
@@ -220,6 +221,49 @@ final class MacLanCoordinator {
         }
     }
 
+    /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向同局域网共享对端请求立即回传最新缓存信号，若 TCP 已僵死则立刻重建连接
+    func requestImmediateRefresh() {
+        guard discoveryEnabled, relayEnabled else { return }
+        let now = Date()
+        let pingData = Data("{\"type\":\"ping\"}\n".utf8)
+        for (peerId, sub) in Array(outgoingSubscriptions) {
+            guard sub.isReady else { continue }
+            let peerHolding = peers[peerId]?.connectedKeys.isEmpty == false
+            if peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 10.0 {
+                // 对端显示在线但长连接超过 10 秒无回包，判定为休眠/Wi-Fi 抖动导致的半开僵死套接字，立即重建
+                sub.connection.cancel()
+                outgoingSubscriptions.removeValue(forKey: peerId)
+                if let peer = peers[peerId] {
+                    let overlap = Set(localKeys.map { $0.fingerprint }).intersection(peer.boundKeys)
+                    if !overlap.isEmpty {
+                        openOutgoingSubscription(peer: peer, keys: overlap)
+                    }
+                }
+            } else {
+                sub.connection.send(content: pingData, completion: .idempotent)
+            }
+        }
+    }
+
+    /// 定期巡检半开僵死 TCP 共享连接（如对端 MacBook 合盖休眠未发 TCP FIN）
+    func checkConnectionHealth(now: Date = Date()) {
+        guard discoveryEnabled, relayEnabled else { return }
+        for (peerId, sub) in Array(outgoingSubscriptions) {
+            guard sub.isReady else { continue }
+            let peerHolding = peers[peerId]?.connectedKeys.isEmpty == false
+            if peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 12.0 {
+                sub.connection.cancel()
+                outgoingSubscriptions.removeValue(forKey: peerId)
+                if let peer = peers[peerId] {
+                    let overlap = Set(localKeys.map { $0.fingerprint }).intersection(peer.boundKeys)
+                    if !overlap.isEmpty {
+                        openOutgoingSubscription(peer: peer, keys: overlap)
+                    }
+                }
+            }
+        }
+    }
+
     func stop() {
         tearDownAllRelayConnections()
         browser?.cancel()
@@ -284,9 +328,19 @@ final class MacLanCoordinator {
         )
     }
 
-    private func startListener() {
-        let params = NWParameters.tcp
+    private static func makeKeepaliveTCPParameters() -> NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 10
+        tcp.keepaliveInterval = 3
+        tcp.keepaliveCount = 3
+        let params = NWParameters(tls: nil, tcp: tcp)
         params.includePeerToPeer = false
+        return params
+    }
+
+    private func startListener() {
+        let params = Self.makeKeepaliveTCPParameters()
         guard let newListener = try? NWListener(using: params) else { return }
 
         let (txt, sig) = buildTXTRecord()
@@ -512,15 +566,20 @@ final class MacLanCoordinator {
                     incomingSubscribers.removeValue(forKey: sub.id)
                     return
                 }
-                // 立刻推送 4 秒内新鲜缓存的本地 RSSI，让同桌 Mac 毫秒级拿到信号
-                let now = Date()
-                for fp in allowed {
-                    if let cached = latestLocalRSSI[fp], now.timeIntervalSince(cached.timestamp) <= 4.0 {
-                        let msg = "{\"type\":\"rssi\",\"fp\":\"\(fp)\",\"rssi\":\(cached.rssi)}\n"
-                        if let payload = msg.data(using: .utf8) {
-                            sub.connection.send(content: payload, completion: .idempotent)
-                        }
-                    }
+                pushCachedRSSI(to: sub)
+            } else if type == "ping" {
+                pushCachedRSSI(to: sub)
+            }
+        }
+    }
+
+    private func pushCachedRSSI(to sub: IncomingSubscriber) {
+        let now = Date()
+        for fp in sub.subscribedKeys {
+            if let cached = latestLocalRSSI[fp], now.timeIntervalSince(cached.timestamp) <= 4.0 {
+                let msg = "{\"type\":\"rssi\",\"fp\":\"\(fp)\",\"rssi\":\(cached.rssi)}\n"
+                if let payload = msg.data(using: .utf8) {
+                    sub.connection.send(content: payload, completion: .idempotent)
                 }
             }
         }
@@ -556,8 +615,7 @@ final class MacLanCoordinator {
         retryTimers[peer.id]?.invalidate()
         retryTimers.removeValue(forKey: peer.id)
 
-        let params = NWParameters.tcp
-        params.includePeerToPeer = false
+        let params = Self.makeKeepaliveTCPParameters()
         let conn = NWConnection(to: peer.endpoint, using: params)
         let sub = OutgoingSubscription(
             peerId: peer.id,
@@ -579,6 +637,7 @@ final class MacLanCoordinator {
                 switch state {
                 case .ready:
                     current.isReady = true
+                    current.lastDataReceivedAt = Date()
                     self.sendSubscribePacket(to: current)
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
                     let now = Date()
@@ -615,6 +674,7 @@ final class MacLanCoordinator {
                       let current = self.outgoingSubscriptions[peerId],
                       ObjectIdentifier(current.connection) == connId else { return }
                 if let data, !data.isEmpty {
+                    current.lastDataReceivedAt = Date()
                     current.buffer.append(data)
                     if current.buffer.count > 8192 {
                         current.connection.cancel()
