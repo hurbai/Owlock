@@ -226,11 +226,34 @@ final class SingleModeBLEScanner: NSObject {
         }
     }
 
+    /// 持续挂起 `cm.connect` 的建连防卡死周期：
+    /// - 前两次超时（刚断链或双机短时争抢）较快刷新（5s / 8s），撤单后仅 0.30~0.35s 立即重挂；
+    /// - 确认离座（>= 2 次超时）后将硬件级挂起窗口拉长至 25s，撤单后仅 0.25s 立即重挂（>99% 在线监听占比），
+    ///   彻底消除此前「挂 5s 歇 10s」导致的进门最长 10 秒空窗盲区。
+    nonisolated static func connectCycleTiming(forTimeoutCount previousTimeouts: Int) -> (pendingWindow: TimeInterval, rehangDelay: TimeInterval) {
+        switch max(0, previousTimeouts) {
+        case 0: return (5.0, 0.35)
+        case 1: return (8.0, 0.30)
+        default: return (25.0, 0.25)
+        }
+    }
+
+    /// `didFailToConnect`（房间边缘加密握手失败）时的温和重试延迟：最高封顶 3.0s，避免出现 10s 盲区
+    nonisolated static func failToConnectRetryDelay(forAttempts attempts: Int) -> TimeInterval {
+        switch max(1, attempts) {
+        case 1: return 1.0
+        case 2: return 2.0
+        default: return 3.0
+        }
+    }
+
     private func connectToTargetIfPossible(id: UUID) {
         guard isActive,
               !lanYieldedTargetIds.contains(id),
               let cm = centralManager,
               cm.state == .poweredOn else { return }
+        let priorTimeouts = consecutiveConnectTimeouts[id] ?? 0
+        let cycle = Self.connectCycleTiming(forTimeoutCount: priorTimeouts)
         if let existing = activePeripherals[id] {
             if existing.state == .connected {
                 startRssiPolling(immediate: false)
@@ -238,8 +261,9 @@ final class SingleModeBLEScanner: NSObject {
                 return
             }
             if existing.state == .connecting {
-                // CoreBluetooth 的 connect() 永不超时；若在 .connecting 滞留超过 4.5 秒，说明被另一台 Mac 抢占或蓝牙卡住，主动取消并重建
-                if let since = connectingSince[id], Date().timeIntervalSince(since) < 4.5 {
+                // CoreBluetooth 的 connect() 永不超时；保留完整的硬件挂起窗口，仅在超过当前周期上限时撤单重挂
+                let minCancelAge = max(4.5, cycle.pendingWindow - 0.5)
+                if let since = connectingSince[id], Date().timeIntervalSince(since) < minCancelAge {
                     return
                 }
                 connectTimeoutTimers[id]?.invalidate()
@@ -267,10 +291,10 @@ final class SingleModeBLEScanner: NSObject {
         target.delegate = self
         connectingSince[id] = Date()
         cm.connect(target, options: nil)
-        scheduleConnectTimeout(id: id)
+        scheduleConnectTimeout(id: id, timeout: cycle.pendingWindow)
     }
 
-    /// 建连超时自愈：防止多台 Mac 同连一台 iPhone 或蓝牙抖动时永久卡死在 .connecting 导致“信号无”
+    /// 建连防卡死周期刷新：平时持续挂起硬件级 `cm.connect`（几乎零功耗且进门零空窗秒连），仅在周期到期后极短撤单重挂防状态机卡死
     private func scheduleConnectTimeout(id: UUID, timeout: TimeInterval = 5.0) {
         connectTimeoutTimers[id]?.invalidate()
         connectTimeoutTimers[id] = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
@@ -283,8 +307,9 @@ final class SingleModeBLEScanner: NSObject {
                 self.connectTimeoutTimers.removeValue(forKey: id)
                 guard let p = self.activePeripherals[id], p.state == .connecting else { return }
 
-                let attempts = (self.consecutiveConnectTimeouts[id] ?? 0) + 1
-                self.consecutiveConnectTimeouts[id] = attempts
+                let previousTimeouts = self.consecutiveConnectTimeouts[id] ?? 0
+                let rehangDelay = Self.connectCycleTiming(forTimeoutCount: previousTimeouts).rehangDelay
+                self.consecutiveConnectTimeouts[id] = previousTimeouts + 1
 
                 p.delegate = nil
                 self.activePeripherals.removeValue(forKey: id)
@@ -294,16 +319,7 @@ final class SingleModeBLEScanner: NSObject {
                     self.peripheralCache[id] = fresh
                 }
                 self.restartScan(minInterval: 3.0)
-
-                // 渐进退避：前两次快速重连抢回连接，设备真离开时降频至 10s 省电（一旦重新进入范围，didDiscover 会立刻瞬时重连）
-                let retryDelay: TimeInterval
-                switch attempts {
-                case 1: retryDelay = 0.8
-                case 2: retryDelay = 1.8
-                case 3: retryDelay = 4.0
-                default: retryDelay = 10.0
-                }
-                self.scheduleReconnect(id: id, delay: retryDelay)
+                self.scheduleReconnect(id: id, delay: rehangDelay)
             }
         }
     }
@@ -345,7 +361,14 @@ final class SingleModeBLEScanner: NSObject {
                 return
 
             case .connecting:
-                let stalled = connectingSince[id].map { Date().timeIntervalSince($0) >= 4.0 } ?? true
+                let priorTimeouts = consecutiveConnectTimeouts[id] ?? 0
+                let connectingAge = connectingSince[id].map { Date().timeIntervalSince($0) } ?? 999
+                // 已进入长挂起省电监听态（>= 2 次超时）时，不频繁打断正在持续监听的硬件 cm.connect，仅满 20s 顺手刷新一次
+                if priorTimeouts >= 2 && connectingAge < 20.0 {
+                    restartScan(minInterval: 3.0)
+                    return
+                }
+                let stalled = connectingAge >= 4.0
                 guard forceReconnect || stalled else {
                     restartScan(minInterval: 3.0)
                     return
@@ -360,7 +383,7 @@ final class SingleModeBLEScanner: NSObject {
                     peripheralCache[id] = fresh
                 }
                 restartScan(minInterval: 2.0)
-                scheduleReconnect(id: id, delay: 0.4)
+                scheduleReconnect(id: id, delay: 0.25)
                 return
 
             default:
@@ -665,15 +688,10 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
                 self.rssiPollTimer?.invalidate()
                 self.rssiPollTimer = nil
             }
-            // 设备在房间边缘时握手加密超时属于常态：静默回退被动扫描不落盘，并按 2s → 5s → 10s 渐进退避重连，避免后台反复撞连与频繁写盘
+            // 设备在房间边缘时握手加密超时属于常态：静默回退被动扫描不落盘，并按 1s → 2s → 3s 温和重连（不再留 10s 盲区）
             let attempts = (self.consecutiveConnectTimeouts[id] ?? 0) + 1
             self.consecutiveConnectTimeouts[id] = attempts
-            let retryDelay: TimeInterval
-            switch attempts {
-            case 1: retryDelay = 2.0
-            case 2: retryDelay = 5.0
-            default: retryDelay = 10.0
-            }
+            let retryDelay = Self.failToConnectRetryDelay(forAttempts: attempts)
             self.beginScan()
             self.scheduleReconnect(id: id, delay: retryDelay)
         }
@@ -748,7 +766,7 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
                 }
                 self.peripheralCache[id] = peripheral
                 self.onTargetSignal?(id, rssiVal)
-                // 仅当设备信号较近 (>= -78 dBm) 时立刻清零退避并抢连；远端边缘弱信号遵守 2s→5s→10s 退避，避免反复加密握手失败
+                // 仅当设备信号较近 (>= -78 dBm) 时立刻清零退避并抢连；远端边缘弱信号遵守 1s→2s→3s 温和重连，避免反复加密握手失败
                 let inBackoff = (self.consecutiveConnectTimeouts[id] ?? 0) > 0
                 if rssiVal >= -78 {
                     self.consecutiveConnectTimeouts.removeValue(forKey: id)

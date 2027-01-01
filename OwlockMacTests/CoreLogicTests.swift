@@ -275,3 +275,32 @@ final class MacQuietHoursTests: XCTestCase {
         XCTAssertEqual(MacQuietHours.formatHour(25), "01:00")
     }
 }
+
+final class BLEConnectCycleTimingTests: XCTestCase {
+
+    func testConnectCycleEliminatesLongBlindSpots() {
+        let first = SingleModeBLEScanner.connectCycleTiming(forTimeoutCount: 0)
+        XCTAssertEqual(first.pendingWindow, 5.0, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(first.rehangDelay, 0.5)
+
+        let second = SingleModeBLEScanner.connectCycleTiming(forTimeoutCount: 1)
+        XCTAssertEqual(second.pendingWindow, 8.0, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(second.rehangDelay, 0.5)
+
+        // Sustained departure uses long hardware pending connect (>= 20s) + instant re-hang (<= 0.3s) -> >98% duty cycle
+        for count in [2, 3, 10, 100] {
+            let steady = SingleModeBLEScanner.connectCycleTiming(forTimeoutCount: count)
+            XCTAssertGreaterThanOrEqual(steady.pendingWindow, 20.0)
+            XCTAssertLessThanOrEqual(steady.rehangDelay, 0.3)
+            let dutyCycle = steady.pendingWindow / (steady.pendingWindow + steady.rehangDelay)
+            XCTAssertGreaterThan(dutyCycle, 0.98)
+        }
+    }
+
+    func testFailToConnectRetryDelayStaysResponsive() {
+        XCTAssertEqual(SingleModeBLEScanner.failToConnectRetryDelay(forAttempts: 1), 1.0, accuracy: 0.001)
+        XCTAssertEqual(SingleModeBLEScanner.failToConnectRetryDelay(forAttempts: 2), 2.0, accuracy: 0.001)
+        XCTAssertEqual(SingleModeBLEScanner.failToConnectRetryDelay(forAttempts: 3), 3.0, accuracy: 0.001)
+        XCTAssertEqual(SingleModeBLEScanner.failToConnectRetryDelay(forAttempts: 20), 3.0, accuracy: 0.001)
+    }
+}
