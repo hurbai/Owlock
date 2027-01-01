@@ -1,0 +1,4 @@
+/* Owlock InfoPlist Localization (zh-Hant) */
+
+"NSBluetoothAlwaysUsageDescription" = "Owlock 需要藍牙權限以感應您的 iPhone 或 Apple Watch 實現近場自動解鎖與離開鎖屏。";
+"NSLocalNetworkUsageDescription" = "Owlock 使用區域網路 Bonjour 偵測同一網路下多台 Mac 是否綁定了同一台藍牙裝置，並在您主動開啟「同區域網路訊號共享」時於區域網路內同步即時訊號強度（不傳輸任何密碼）。";

@@ -141,7 +141,7 @@ APPLESCRIPT
     /usr/bin/hdiutil detach "$MOUNT_DEV" -quiet 2>/dev/null || /usr/bin/hdiutil detach "$MOUNT_DIR" -force -quiet
 fi
 
-# 3. 转换为高压缩只读镜像（UDZO）
+# 4. 转换为高压缩只读镜像（UDZO）
 /usr/bin/hdiutil convert "$RW_DMG" \
     -format UDZO \
     -imagekey zlib-level=9 \

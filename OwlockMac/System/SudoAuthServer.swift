@@ -147,7 +147,7 @@ final class SudoAuthServer {
     }
 
     private func handleClient(fd: Int32) {
-        // Darwin 下 accept() 会继承监听套接字的 O_NONBLOCK，必须在设置 SO_RCVTIMEO 与阻塞 read() 前清除
+        // Darwin 下 accept() 会继承监听套接字的 O_NONBLOCK，必须在设置超时与阻塞读写前清除
         let flags = fcntl(fd, F_GETFL, 0)
         if flags >= 0 {
             _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
@@ -157,6 +157,11 @@ final class SudoAuthServer {
         var noSigPipe: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
+        // 设置读写超时均为 1 秒，防止异常对端永久阻塞工作线程
+        var tv = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
         // 校验对端 UID：只允许 root (sudo) 或当前用户本人
         var euid: uid_t = 0
         var egid: gid_t = 0
@@ -165,10 +170,6 @@ final class SudoAuthServer {
             Self.sendAndClose(fd: fd, response: "DENY\n")
             return
         }
-
-        // 设置读取超时 1 秒，读取请求指令
-        var tv = timeval(tv_sec: 1, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
         var buf = [UInt8](repeating: 0, count: 64)
         var n: Int = 0
@@ -200,10 +201,28 @@ final class SudoAuthServer {
     }
 
     private static func sendAndClose(fd: Int32, response: String) {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0, (flags & O_NONBLOCK) != 0 {
+            _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
+        }
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        var sendTimeout = timeval(tv_sec: 1, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, socklen_t(MemoryLayout<timeval>.size))
+
         let bytes = Array(response.utf8)
         bytes.withUnsafeBufferPointer { ptr in
-            if let base = ptr.baseAddress {
-                _ = write(fd, base, bytes.count)
+            guard let base = ptr.baseAddress else { return }
+            var totalWritten = 0
+            while totalWritten < bytes.count {
+                let written = write(fd, base.advanced(by: totalWritten), bytes.count - totalWritten)
+                if written > 0 {
+                    totalWritten += written
+                } else if written < 0 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
             }
         }
         close(fd)

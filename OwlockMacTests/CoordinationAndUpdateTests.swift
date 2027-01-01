@@ -1,0 +1,159 @@
+import XCTest
+@testable import Owlock
+
+@MainActor
+final class MacLanCoordinatorTests: XCTestCase {
+
+    func testShouldYieldBLEFourDecibelArbitration() {
+        let coordinator = MacLanCoordinator(instanceId: "aaaaaaaa")
+
+        // Peer stronger by >= 4 dB -> yield even though local instanceId is smaller
+        XCTAssertTrue(coordinator.shouldYieldBLE(localRSSI: -70, peerRSSI: -66, toPeerId: "zzzzzzzz"))
+        XCTAssertTrue(coordinator.shouldYieldBLE(localRSSI: -70, peerRSSI: -65, toPeerId: "zzzzzzzz"))
+
+        // Local stronger by >= 4 dB -> keep BLE even though local instanceId is larger
+        let larger = MacLanCoordinator(instanceId: "zzzzzzzz")
+        XCTAssertFalse(larger.shouldYieldBLE(localRSSI: -66, peerRSSI: -70, toPeerId: "aaaaaaaa"))
+        XCTAssertFalse(larger.shouldYieldBLE(localRSSI: -64, peerRSSI: -70, toPeerId: "aaaaaaaa"))
+    }
+
+    func testShouldYieldBLEDeterministicTieBreakWithinThreeDecibels() {
+        let lower = MacLanCoordinator(instanceId: "1111aaaa")
+        let higher = MacLanCoordinator(instanceId: "9999ffff")
+
+        // Within ±3 dB, higher instanceId yields to lower instanceId (anti-ping-pong)
+        for (local, peer) in [(-68, -68), (-70, -67), (-67, -70)] {
+            XCTAssertFalse(
+                lower.shouldYieldBLE(localRSSI: local, peerRSSI: peer, toPeerId: "9999ffff"),
+                "Lower instanceId should keep BLE for local=\(local), peer=\(peer)"
+            )
+            XCTAssertTrue(
+                higher.shouldYieldBLE(localRSSI: local, peerRSSI: peer, toPeerId: "1111aaaa"),
+                "Higher instanceId should yield BLE for local=\(local), peer=\(peer)"
+            )
+        }
+
+        // Nil localRSSI also falls back to deterministic tie-break
+        XCTAssertFalse(lower.shouldYieldBLE(localRSSI: nil, peerRSSI: -65, toPeerId: "9999ffff"))
+        XCTAssertTrue(higher.shouldYieldBLE(localRSSI: nil, peerRSSI: -65, toPeerId: "1111aaaa"))
+    }
+
+    func testFingerprintDeterminismAndGenericNameFiltering() {
+        let fp1 = MacLanCoordinator.fingerprint(for: "  Alice's iPhone  ")
+        let fp2 = MacLanCoordinator.fingerprint(for: "alice's iphone")
+        XCTAssertNotNil(fp1)
+        XCTAssertEqual(fp1?.count, 8)
+        XCTAssertEqual(fp1, fp2)
+
+        let fpOther = MacLanCoordinator.fingerprint(for: "Bob's Watch")
+        XCTAssertNotNil(fpOther)
+        XCTAssertNotEqual(fp1, fpOther)
+
+        // Generic placeholder names must be filtered out
+        let genericNames = [
+            "", "   ", "未知设备", "未知裝置", "Unknown", "unknown device",
+            "Apple Device", "Bluetooth Device"
+        ]
+        for generic in genericNames {
+            XCTAssertNil(
+                MacLanCoordinator.fingerprint(for: generic),
+                "Expected generic name '\(generic)' to produce nil fingerprint"
+            )
+        }
+    }
+}
+
+final class MacUpdateManagerTests: XCTestCase {
+
+    // MARK: - SemVer Comparison
+
+    func testCompareVersionsSemVerAndPrerelease() {
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.0.24", "v1.0.24"), .orderedSame)
+        XCTAssertEqual(MacUpdateManager.compareVersions("V1.2", "1.2.0"), .orderedSame)
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.0.9", "1.0.10"), .orderedAscending)
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.9.9", "1.10.0"), .orderedAscending)
+        XCTAssertEqual(MacUpdateManager.compareVersions("2.0.0", "1.99.99"), .orderedDescending)
+
+        // Stable release > prerelease of same version
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.6.0", "1.6.0-beta.1"), .orderedDescending)
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.6.0-rc.1", "1.6.0"), .orderedAscending)
+
+        // Numeric prerelease ordering
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.6.0-beta.2", "1.6.0-beta.10"), .orderedAscending)
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.6.0-alpha.1", "1.6.0-beta.1"), .orderedAscending)
+        XCTAssertEqual(MacUpdateManager.compareVersions("1.6.0-rc.1", "1.6.0-rc.1"), .orderedSame)
+    }
+
+    // MARK: - SHA-256 Parsing
+
+    func testParseSHA256StandardFormats() {
+        let hashA = String(repeating: "a", count: 64)
+        let hashB = String(repeating: "b", count: 64)
+
+        XCTAssertEqual(
+            MacUpdateManager.parseSHA256(from: "\(hashA)  Owlock-v1.0.24.zip\n", matchingFilename: "Owlock-v1.0.24.zip"),
+            hashA
+        )
+        XCTAssertEqual(
+            MacUpdateManager.parseSHA256(from: "\(hashA) *dist/Owlock-v1.0.24.zip\n", matchingFilename: "Owlock-v1.0.24.zip"),
+            hashA
+        )
+        // Single bare hash line
+        XCTAssertEqual(
+            MacUpdateManager.parseSHA256(from: "  \(hashB)\n", matchingFilename: "Owlock-v1.0.24.zip"),
+            hashB
+        )
+    }
+
+    func testParseSHA256BSDAndMultiLineFormats() {
+        let dmgHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let zipHash = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+        let bsdSingle = "SHA256 (Owlock-v1.0.24.dmg) = \(dmgHash)\n"
+        XCTAssertEqual(
+            MacUpdateManager.parseSHA256(from: bsdSingle, matchingFilename: "Owlock-v1.0.24.dmg"),
+            dmgHash
+        )
+
+        let multiLine = """
+        \(dmgHash)  dist/Owlock-v1.0.24.dmg
+        SHA256 (dist/Owlock-v1.0.24.zip) = \(zipHash)
+        """
+        XCTAssertEqual(
+            MacUpdateManager.parseSHA256(from: multiLine, matchingFilename: "Owlock-v1.0.24.dmg"),
+            dmgHash
+        )
+        XCTAssertEqual(
+            MacUpdateManager.parseSHA256(from: multiLine, matchingFilename: "Owlock-v1.0.24.zip"),
+            zipHash
+        )
+    }
+
+    func testParseSHA256FailClosedCases() {
+        let validHash = String(repeating: "c", count: 64)
+        let shortHash = String(repeating: "c", count: 63)
+        let longHash = String(repeating: "c", count: 65)
+        let nonHex = String(repeating: "g", count: 64)
+
+        // Wrong filename -> nil
+        XCTAssertNil(
+            MacUpdateManager.parseSHA256(from: "\(validHash)  OtherApp.zip\n", matchingFilename: "Owlock-v1.0.24.zip")
+        )
+        XCTAssertNil(
+            MacUpdateManager.parseSHA256(from: "SHA256 (OtherApp.dmg) = \(validHash)\n", matchingFilename: "Owlock-v1.0.24.dmg")
+        )
+        // Multi-line containing a bare hash + another file -> fail-closed
+        let ambiguousMultiLine = """
+        \(validHash)
+        \(validHash)  OtherApp.zip
+        """
+        XCTAssertNil(
+            MacUpdateManager.parseSHA256(from: ambiguousMultiLine, matchingFilename: "Owlock-v1.0.24.zip")
+        )
+        // Empty / malformed digests -> nil
+        XCTAssertNil(MacUpdateManager.parseSHA256(from: "", matchingFilename: "Owlock-v1.0.24.zip"))
+        XCTAssertNil(MacUpdateManager.parseSHA256(from: "\(shortHash)  Owlock-v1.0.24.zip", matchingFilename: "Owlock-v1.0.24.zip"))
+        XCTAssertNil(MacUpdateManager.parseSHA256(from: "\(longHash)  Owlock-v1.0.24.zip", matchingFilename: "Owlock-v1.0.24.zip"))
+        XCTAssertNil(MacUpdateManager.parseSHA256(from: "\(nonHex)  Owlock-v1.0.24.zip", matchingFilename: "Owlock-v1.0.24.zip"))
+    }
+}

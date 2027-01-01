@@ -21,12 +21,12 @@ assignees: ""
 ## 运行环境 / Environment
 - **macOS 版本**：（例如 macOS 15.3）
 - **芯片架构**：`Apple Silicon (M 系列)` / `Intel`
-- **Owlock 版本**：（例如 v1.0.0）
+- **Owlock 版本**：（例如 v1.0.24）
 - **绑定蓝牙设备**：（例如 iPhone 16 Pro iOS 18.x / Apple Watch Series 10）
 - **外接显示器 / 第三方屏保**（如有）：
 
 ## 日志片段 / Logs (`mac_events.log`)
-> 提示：可在 Owlock 设置页点击 **「导出诊断报告」** 一键生成已脱敏的日志报告，或从 `~/Library/Application Support/Owlock/mac_events.log` 截取问题发生前后的片段。粘贴前请确认不含个人敏感信息。
+> 提示：可在 Owlock 面板底栏打开 **「运行日志」** 并点击文件夹图标打开原始日志文件，或直接从 `~/Library/Application Support/Owlock/mac_events.log` 截取问题发生前后的片段。粘贴前请确认不含个人敏感信息。
 
 ```text
 （在此粘贴相关日志片段）

@@ -16,10 +16,49 @@ SIGNER_KEYCHAIN="$SIGNER_DIR/signer.keychain-db"
 SIGNER_KC_PASS_FILE="$SIGNER_DIR/.signer_kc_pass"
 
 TMP_DIR="$(mktemp -d)"
+ORIG_USER_KEYCHAINS=()
+KEYCHAIN_SEARCH_MODIFIED=0
+
+restore_keychain_search_list() {
+    if (( KEYCHAIN_SEARCH_MODIFIED )) && (( ${#ORIG_USER_KEYCHAINS[@]} > 0 )); then
+        /usr/bin/security list-keychains -d user -s "${ORIG_USER_KEYCHAINS[@]}" >/dev/null 2>&1 || true
+        KEYCHAIN_SEARCH_MODIFIED=0
+    fi
+}
+
+# 临时将独立签名钥匙串加入用户钥匙串搜索列表，规避 macOS 14/15（尤其是 Intel 机型）上
+# `codesign --keychain <customPath>` 报错 `The specified item could not be found in the keychain`
+add_signer_keychain_to_search_list() {
+    local kc="$1"
+    [[ -n "$kc" ]] || return 0
+    ORIG_USER_KEYCHAINS=()
+    local line cleaned already_listed=0
+    while IFS= read -r line; do
+        cleaned="${line#"${line%%[![:space:]]*}"}"
+        cleaned="${cleaned%"${cleaned##*[![:space:]]}"}"
+        cleaned="${cleaned#\"}"
+        cleaned="${cleaned%\"}"
+        [[ -n "$cleaned" ]] || continue
+        ORIG_USER_KEYCHAINS+=("$cleaned")
+        if [[ "$cleaned" == "$kc" ]]; then
+            already_listed=1
+        fi
+    done < <(/usr/bin/security list-keychains -d user 2>/dev/null || true)
+
+    if (( ! already_listed )) && (( ${#ORIG_USER_KEYCHAINS[@]} > 0 )); then
+        if /usr/bin/security list-keychains -d user -s "${ORIG_USER_KEYCHAINS[@]}" "$kc" >/dev/null 2>&1; then
+            KEYCHAIN_SEARCH_MODIFIED=1
+        fi
+    fi
+}
+
 cleanup() {
+    restore_keychain_search_list
     rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo ">>> 正在查询 $REPO 最新 Release..."
 RELEASE_JSON="$TMP_DIR/release.json"
@@ -58,23 +97,115 @@ function run(argv) {
     if (!pkg) {
         throw new Error("No .zip release asset found");
     }
-    var digest = pkg.digest || "";
-    if (digest.toLowerCase().indexOf("sha256:") === 0) {
-        digest = digest.slice(7);
+    var checksumAsset = null;
+    var exactShaName = ((pkg.name || "") + ".sha256").toLowerCase();
+    for (var k = 0; k < assets.length; k++) {
+        if ((assets[k].name || "").toLowerCase() === exactShaName) {
+            checksumAsset = assets[k];
+            break;
+        }
     }
-    return [tag, pkg.name || "", pkg.browser_download_url || "", digest].join("\n");
+    if (!checksumAsset) {
+        for (var m = 0; m < assets.length; m++) {
+            var cname = (assets[m].name || "").toLowerCase();
+            if (cname.endsWith(".sha256") || cname.endsWith(".sha256sum") || cname.indexOf("checksum") !== -1) {
+                checksumAsset = assets[m];
+                break;
+            }
+        }
+    }
+    var digest = (pkg.digest || "").trim();
+    if (digest.toLowerCase().indexOf("sha256:") === 0) {
+        digest = digest.slice(7).trim();
+    }
+    var checksumName = checksumAsset ? (checksumAsset.name || "") : "";
+    var checksumUrl = checksumAsset ? (checksumAsset.browser_download_url || "") : "";
+    return [tag, pkg.name || "", pkg.browser_download_url || "", digest, checksumName, checksumUrl].join("\n");
 }
 JXA
 )
 
-TAG="$(echo "$PARSED" | sed -n '1p')"
-ASSET_NAME="$(echo "$PARSED" | sed -n '2p')"
-DOWNLOAD_URL="$(echo "$PARSED" | sed -n '3p')"
-EXPECTED_SHA="$(echo "$PARSED" | sed -n '4p')"
+TAG="$(printf '%s\n' "$PARSED" | sed -n '1p')"
+ASSET_NAME="$(printf '%s\n' "$PARSED" | sed -n '2p')"
+DOWNLOAD_URL="$(printf '%s\n' "$PARSED" | sed -n '3p')"
+EXPECTED_SHA="$(printf '%s\n' "$PARSED" | sed -n '4p')"
+CHECKSUM_NAME="$(printf '%s\n' "$PARSED" | sed -n '5p')"
+CHECKSUM_URL="$(printf '%s\n' "$PARSED" | sed -n '6p')"
+
+parse_sha256_file() {
+    local sha_file="$1"
+    local target_name="$2"
+    local line hash rest file_base
+    local single_hash=""
+    local valid_lines=0
+    local re_std='^([0-9a-fA-F]{64})([[:space:]]+(.*))?$'
+    local re_bsd='^SHA256[[:space:]]*\((.+)\)[[:space:]]*=[[:space:]]*([0-9a-fA-F]{64})$'
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -n "$line" ]] || continue
+
+        if [[ "$line" =~ $re_std ]]; then
+            hash="${match[1]}"
+            rest="${match[3]:-}"
+            rest="${rest#"${rest%%[![:space:]]*}"}"
+            rest="${rest#\*}"
+            (( valid_lines += 1 ))
+            if [[ -n "$rest" ]]; then
+                file_base="${rest:t}"
+                if [[ "$rest" == "$target_name" || "$file_base" == "$target_name" ]]; then
+                    printf '%s\n' "$hash"
+                    return 0
+                fi
+            else
+                single_hash="$hash"
+            fi
+        elif [[ "$line" =~ $re_bsd ]]; then
+            rest="${match[1]}"
+            hash="${match[2]}"
+            (( valid_lines += 1 ))
+            file_base="${rest:t}"
+            if [[ "$rest" == "$target_name" || "$file_base" == "$target_name" ]]; then
+                printf '%s\n' "$hash"
+                return 0
+            fi
+        fi
+    done < "$sha_file"
+
+    if (( valid_lines == 1 )) && [[ -n "$single_hash" ]]; then
+        printf '%s\n' "$single_hash"
+        return 0
+    fi
+    return 1
+}
 
 echo ">>> 发现版本：$TAG（$ASSET_NAME），开始下载..."
 PKG_PATH="$TMP_DIR/$ASSET_NAME"
 curl -fL --progress-bar "$DOWNLOAD_URL" -o "$PKG_PATH"
+
+if [[ -n "$EXPECTED_SHA" ]]; then
+    if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+        echo "❌ Release 提供的 SHA-256 摘要格式无效，已中止安装。"
+        exit 1
+    fi
+elif [[ -n "$CHECKSUM_NAME" || -n "$CHECKSUM_URL" ]]; then
+    if [[ -z "$CHECKSUM_URL" ]]; then
+        echo "❌ Release 校验文件（$CHECKSUM_NAME）缺少下载地址，已中止安装。"
+        exit 1
+    fi
+    echo ">>> 正在下载 SHA-256 校验文件（$CHECKSUM_NAME）..."
+    CHECKSUM_FILE="$TMP_DIR/release.sha256"
+    if ! curl -fsSL -H "User-Agent: Owlock-Installer" "$CHECKSUM_URL" -o "$CHECKSUM_FILE"; then
+        echo "❌ 下载 SHA-256 校验文件失败（$CHECKSUM_NAME），已中止安装。"
+        exit 1
+    fi
+    if ! EXPECTED_SHA="$(parse_sha256_file "$CHECKSUM_FILE" "$ASSET_NAME")" || [[ -z "$EXPECTED_SHA" ]]; then
+        echo "❌ 无法从校验文件（$CHECKSUM_NAME）解析 $ASSET_NAME 的 SHA-256，已中止安装。"
+        exit 1
+    fi
+fi
 
 if [[ -n "$EXPECTED_SHA" ]]; then
     ACTUAL_SHA="$(/usr/bin/shasum -a 256 "$PKG_PATH" | awk '{print $1}')"
@@ -83,6 +214,8 @@ if [[ -n "$EXPECTED_SHA" ]]; then
         exit 1
     fi
     echo ">>> SHA-256 校验通过。"
+else
+    echo "⚠️  该 Release 未提供 SHA-256 校验摘要或 .sha256 资产，跳过完整性校验。"
 fi
 
 EXTRACT_DIR="$TMP_DIR/extracted"
@@ -96,18 +229,11 @@ if [[ -z "$STAGED_APP" || ! -d "$STAGED_APP" ]]; then
 fi
 
 find_trusted_signer_sha1() {
-    local kc="${1:-}"
-    if [[ -n "$kc" ]]; then
-        /usr/bin/security find-identity -v -p codesigning "$kc" 2>/dev/null \
-            | grep "\"$SIGNER_NAME\"" \
-            | awk '{print $2}' \
-            | head -n 1 || true
-    else
-        /usr/bin/security find-identity -v -p codesigning 2>/dev/null \
-            | grep "\"$SIGNER_NAME\"" \
-            | awk '{print $2}' \
-            | head -n 1 || true
-    fi
+    local kc="$1"
+    /usr/bin/security find-identity -v -p codesigning "$kc" 2>/dev/null \
+        | grep "\"$SIGNER_NAME\"" \
+        | awk '{print $2}' \
+        | head -n 1 || true
 }
 
 SIGNER_SHA1=""
@@ -219,11 +345,28 @@ if ! /usr/bin/codesign -d --entitlements - --xml "$STAGED_APP" > "$ENT_FILE" 2>/
 EOF
 fi
 
-/usr/bin/codesign --force --deep --options runtime --timestamp=none \
+# 签名瞬间再次确保独立签名钥匙串处于解锁状态，避免授权等待或系统自动锁定导致 codesign 找不到私钥
+if [[ -f "$SIGNER_KEYCHAIN" && -f "$SIGNER_KC_PASS_FILE" ]]; then
+    UNLOCK_PASS="$(tr -d '\r\n' < "$SIGNER_KC_PASS_FILE")"
+    if [[ -n "$UNLOCK_PASS" ]]; then
+        /usr/bin/security unlock-keychain -p "$UNLOCK_PASS" "$SIGNER_KEYCHAIN" >/dev/null 2>&1 || true
+    fi
+fi
+
+add_signer_keychain_to_search_list "$SIGNER_KEYCHAIN"
+if ! /usr/bin/codesign --force --deep --options runtime --timestamp=none \
     --entitlements "$ENT_FILE" \
     "${SIGNER_KC_ARG[@]}" \
     --sign "$SIGNER_SHA1" \
-    "$STAGED_APP"
+    "$STAGED_APP"; then
+    echo ">>> 按 SHA-1 签名失败，尝试按证书名称（$SIGNER_NAME）重试..."
+    /usr/bin/codesign --force --deep --options runtime --timestamp=none \
+        --entitlements "$ENT_FILE" \
+        "${SIGNER_KC_ARG[@]}" \
+        --sign "$SIGNER_NAME" \
+        "$STAGED_APP"
+fi
+restore_keychain_search_list
 /usr/bin/codesign --verify --deep --strict "$STAGED_APP"
 
 echo ">>> 正在安装到 $TARGET_APP ..."

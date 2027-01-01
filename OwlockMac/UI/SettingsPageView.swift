@@ -1,234 +1,91 @@
 import SwiftUI
 
-extension MenuBarView {
+struct SettingsPageView: View {
+    @ObservedObject var controller: MacAppController
+    @ObservedObject var updater: MacUpdateManager
+    @Binding var scrollToUpdate: Bool
+    let anchoredPageHeight: CGFloat
+    let onBack: () -> Void
 
-    var settingsNavRow: some View {
-        HStack {
-            Button {
-                showDeletePasswordConfirm = false
-                isEditingPassword = false
-                passwordInput = ""
-                currentPage = .main
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(lang.s("logs.back"))
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var updateScrollPulse = 0
+
+    private var lang: AppLanguage { controller.appLanguage }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                PanelNavRow(backTitle: lang.s("logs.back"), onBack: navigateBack) {
+                    Text(lang.s("settings.system_preferences"))
                         .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
-                .foregroundStyle(uiBlue)
-                .contentShape(Rectangle())
+
+                SlimScrollView(
+                    indicatorOffsetX: 6,
+                    trailingInset: 2,
+                    scrollToTargetID: scrollToUpdate ? "settings_bottom_anchor" : nil,
+                    scrollPulse: updateScrollPulse
+                ) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 9) {
+                            PasswordCardView(controller: controller)
+                            smartLockCard
+                            shortcutsCard
+                            securityAndCollaborationCard
+                            generalCard
+                            UpdateCardView(updater: updater, lang: lang)
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id("settings_bottom_anchor")
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                .onChange(of: updater.state) { _, newState in
+                    // 回到 .idle（例如“已是最新版本”4秒后自动消失）或下载进度高频刷新时绝不抢滚到底部
+                    switch newState {
+                    case .idle:
+                        return
+                    case .downloading(let progress, _) where progress > 0.01:
+                        return
+                    default:
+                        break
+                    }
+                    scrollToUpdate = true
+                    updateScrollPulse &+= 1
+                }
             }
-            .buttonStyle(.plain)
+            .frame(height: anchoredPageHeight, alignment: .top)
 
-            Spacer()
-
-            Text(lang.s("settings.system_preferences"))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
+            settingsFooterSection
         }
-        .padding(.horizontal, 3)
-        .padding(.top, 1)
     }
 
-    // MARK: - Password Card
-
-    var passwordCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            // 第一行：辅助功能权限
-            HStack(spacing: 8) {
-                Text(lang.s("settings.accessibility"))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize()
-
-                Spacer(minLength: 4)
-
-                if controller.isAccessibilityGranted {
-                    Button {
-                        MacUnlocker.openAccessibilitySettings()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11))
-                            Text(lang.s("settings.granted"))
-                                .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-                                .fixedSize()
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .opacity(0.75)
-                        }
-                        .foregroundStyle(uiGreen)
-                        .compositingGroup()
-                    }
-                    .buttonStyle(.plain)
-                    .help(lang.s("settings.open_accessibility_settings"))
-                } else {
-                    Button {
-                        MacUnlocker.openAccessibilitySettings()
-                    } label: {
-                        Text(lang.s("settings.grant"))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3)
-                            .background(uiOrangeButtonFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            Divider().opacity(0.6)
-
-            // 第二行：本机钥匙串开机密码（已保存时默认收起输入框，点击「更新」才展开）
-            HStack(spacing: 4) {
-                Text(lang.s("settings.password"))
-                    .font(.system(size: 12.5, weight: .medium))
-                    .lineLimit(1)
-                    .fixedSize()
-
-                Spacer(minLength: 2)
-
-                if controller.hasPassword {
-                    Button(isEditingPassword ? lang.s("settings.cancel") : lang.s("settings.update")) {
-                        showDeletePasswordConfirm = false
-                        passwordInput = ""
-                        isEditingPassword.toggle()
-                    }
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help(lang.s("settings.re_enter_password"))
-
-                    Button(lang.s("settings.delete")) {
-                        isEditingPassword = false
-                        passwordInput = ""
-                        showDeletePasswordConfirm.toggle()
-                    }
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help(lang.s("settings.remove_saved_password"))
-
-                    HStack(spacing: 2.5) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11))
-                        Text(lang.s("settings.saved"))
-                            .font(.system(size: 11, weight: .medium))
-                            .lineLimit(1)
-                            .fixedSize()
-                        Image(systemName: "key.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .opacity(0.75)
-                    }
-                    .foregroundStyle(uiGreen)
-                    .compositingGroup()
-                    .help(lang.s("settings.encrypted_locally_in_keychain"))
-                } else {
-                    HStack(spacing: 3) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 11))
-                        Text(lang.s("settings.not_set"))
-                            .font(.system(size: 11, weight: .medium))
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .foregroundStyle(uiOrange)
-                    .compositingGroup()
-                }
-            }
-
-            if !controller.hasPassword || isEditingPassword {
-                HStack(spacing: 6) {
-                    SecureField(
-                        lang.s("settings.current_mac_login_password"),
-                        text: $passwordInput
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .onSubmit {
-                        guard !passwordInput.isEmpty else { return }
-                        controller.savePassword(passwordInput)
-                        passwordInput = ""
-                        isEditingPassword = false
-                        showDeletePasswordConfirm = false
-                    }
-
-                    Button(lang.s("settings.save")) {
-                        guard !passwordInput.isEmpty else { return }
-                        controller.savePassword(passwordInput)
-                        passwordInput = ""
-                        isEditingPassword = false
-                        showDeletePasswordConfirm = false
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(passwordInput.isEmpty)
-                }
-
-                HStack(alignment: .top, spacing: 4) {
-                    Image(systemName: "lock.shield")
-                        .font(.system(size: 10))
-                        .padding(.top, 1)
-                    Text(lang.s("settings.for_auto_unlock_only_never"))
-                        .font(.system(size: 10))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(.tertiary)
-            }
-
-            if showDeletePasswordConfirm && controller.hasPassword {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(lang.s("settings.remove_login_password_from_keychain"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        Spacer()
-                        Button(lang.s("settings.cancel")) {
-                            showDeletePasswordConfirm = false
-                        }
-                        .controlSize(.small)
-                        destructivePillButton(lang.s("settings.delete_2")) {
-                            showDeletePasswordConfirm = false
-                            controller.deletePassword()
-                            passwordInput = ""
-                        }
-                    }
-                }
-                .padding(8)
-                .background(Color.red.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.red.opacity(0.2), lineWidth: 0.75)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-        }
-        .cardStyle()
+    private func navigateBack() {
+        updater.clearTransientStatus()
+        onBack()
     }
 
     // MARK: - Smart Lock & Actions Card
 
-    var smartLockCard: some View {
+    private var smartLockCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(lang.s("settings.smart_lock_leave_policy"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            toggleRow(
+            ToggleRow(
                 title: lang.s("settings.skip_lock_for_video_calls"),
                 isOn: $controller.preventLockOnDisplayAssertion
             )
 
-            toggleRow(
+            ToggleRow(
                 title: lang.s("settings.skip_lock_on_audio_output"),
                 isOn: $controller.preventLockOnAudioPlayback
             )
 
-            toggleRow(
+            ToggleRow(
                 title: lang.s("settings.pause_media_on_leave"),
                 isOn: $controller.pauseMediaOnLeaveLock
             )
@@ -249,7 +106,7 @@ extension MenuBarView {
 
             Divider().opacity(0.6)
 
-            toggleRow(
+            ToggleRow(
                 title: lang.s("settings.quiet_hours_no_approach_wake"),
                 isOn: $controller.quietHoursEnabled
             )
@@ -284,9 +141,9 @@ extension MenuBarView {
                         .fixedSize()
                     }
                     Text(lang.s("settings.disables_approach_wake_only_keyboard"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -295,7 +152,7 @@ extension MenuBarView {
 
     // MARK: - Shortcuts Automation Card
 
-    var shortcutsCard: some View {
+    private var shortcutsCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(lang.s("settings.shortcuts_automation"))
@@ -327,6 +184,7 @@ extension MenuBarView {
     }
 
     private func shortcutPickerRow(title: String, selection: Binding<String>) -> some View {
+        let uiBlue = OwlockTheme.uiBlue(colorScheme)
         let current = selection.wrappedValue
         let options: [String] = {
             var list = controller.availableShortcuts
@@ -364,45 +222,45 @@ extension MenuBarView {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help(lang.f("settings.test", String(describing: current)))
+                .help(lang.f("settings.test", current))
             }
         }
     }
 
     // MARK: - Security & Multi-Mac Card
 
-    var securityAndCollaborationCard: some View {
+    private var securityAndCollaborationCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(lang.s("settings.security_and_multi_mac"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 3) {
-                toggleRow(
+                ToggleRow(
                     title: lang.s("settings.strict_manual_lock"),
                     isOn: $controller.strictManualLock
                 )
                 Text(lang.s("settings.block_auto_unlock_after_manual"))
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider().opacity(0.6)
 
-            toggleRow(title: lang.s("settings.passwordless_sudo"), isOn: $controller.sudoUnlockEnabled)
+            ToggleRow(title: lang.s("settings.passwordless_sudo"), isOn: $controller.sudoUnlockEnabled)
 
             if controller.sudoUnlockEnabled && !controller.isSudoPamInstalled {
                 HStack(spacing: 6) {
                     Text(lang.s("settings.run_pam_install_script_once"))
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(OwlockTheme.uiOrange(colorScheme))
                     Spacer()
                     Button(lang.s("settings.copy")) {
                         let cmd = controller.installSudoPamCommand
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(cmd, forType: .string)
-                        controller.setStatusMessage(key: "settings.pam_install_command_copied")
+                        controller.setEventText(key: "settings.pam_install_command_copied")
                     }
                     .controlSize(.mini)
                 }
@@ -411,26 +269,26 @@ extension MenuBarView {
             Divider().opacity(0.6)
 
             VStack(alignment: .leading, spacing: 3) {
-                toggleRow(
+                ToggleRow(
                     title: lang.s("settings.lan_multi_mac_conflict_alert"),
                     isOn: $controller.lanConflictDetectionEnabled
                 )
                 Text(lang.s("settings.detect_other_macs_on_lan"))
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if controller.lanConflictDetectionEnabled {
                 VStack(alignment: .leading, spacing: 3) {
-                    toggleRow(
+                    ToggleRow(
                         title: lang.s("settings.same_desk_signal_sharing"),
                         isOn: $controller.lanSignalRelayEnabled
                     )
                     Text(lang.s("settings.for_macs_on_the_same"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -439,13 +297,15 @@ extension MenuBarView {
 
     // MARK: - General Card
 
-    var generalCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private var generalCard: some View {
+        let uiBlue = OwlockTheme.uiBlue(colorScheme)
+
+        return VStack(alignment: .leading, spacing: 9) {
             Text(lang.s("settings.general"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            toggleRow(
+            ToggleRow(
                 title: lang.s("settings.launch_at_login"),
                 isOn: Binding(
                     get: { controller.launchAtLogin },
@@ -511,9 +371,38 @@ extension MenuBarView {
         .cardStyle()
     }
 
-    var updateCard: some View {
-        let updater = controller.updater
-        return VStack(alignment: .leading, spacing: 9) {
+    // MARK: - Footer
+
+    private var settingsFooterSection: some View {
+        HStack(spacing: 6) {
+            FooterIconButton(
+                systemName: "chevron.left",
+                tooltip: lang.s("logs.back_2"),
+                action: navigateBack
+            )
+
+            Spacer()
+
+            FooterIconButton(
+                systemName: "power",
+                tooltip: lang.s("logs.quit_owlock")
+            ) {
+                NSApplication.shared.terminate(nil)
+            }
+        }
+        .padding(.top, 2)
+    }
+}
+
+// MARK: - Update & About Card
+
+struct UpdateCardView: View {
+    @ObservedObject var updater: MacUpdateManager
+    let lang: AppLanguage
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(lang.s("settings.about"))
                     .font(.system(size: 11.5, weight: .semibold))
@@ -554,22 +443,19 @@ extension MenuBarView {
                 .disabled(updater.isChecking || updater.state.isBusy)
             }
 
-            updateStatusContent(updater: updater)
+            updateStatusContent
 
             Divider().opacity(0.6)
 
             VStack(alignment: .leading, spacing: 3) {
-                toggleRow(
+                ToggleRow(
                     title: lang.s("settings.auto_check_updates"),
-                    isOn: Binding(
-                        get: { updater.autoCheckEnabled },
-                        set: { updater.autoCheckEnabled = $0 }
-                    )
+                    isOn: $updater.autoCheckEnabled
                 )
                 Text(lang.s("settings.checks_at_most_once_per"))
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Divider().opacity(0.6)
@@ -612,7 +498,11 @@ extension MenuBarView {
     }
 
     @ViewBuilder
-    private func updateStatusContent(updater: MacUpdateManager) -> some View {
+    private var updateStatusContent: some View {
+        let uiGreen = OwlockTheme.uiGreen(colorScheme)
+        let uiOrange = OwlockTheme.uiOrange(colorScheme)
+        let uiBlue = OwlockTheme.uiBlue(colorScheme)
+
         switch updater.state {
         case .idle:
             if let last = updater.lastCheckedAt {
@@ -637,16 +527,16 @@ extension MenuBarView {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 11.5))
                     .foregroundStyle(uiGreen)
-                Text(lang.f("settings.you_re_up_to_date", String(describing: latest)))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                Text(lang.f("settings.you_re_up_to_date", latest))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
         case .available(let release):
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(lang.f("settings.new_version_v", String(describing: release.version)))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(uiBlue)
+                    Text(lang.f("settings.new_version_v", release.version))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(uiBlue)
                     Spacer()
                     Button(lang.s("settings.notes")) {
                         NSWorkspace.shared.open(release.htmlURL)
@@ -701,9 +591,9 @@ extension MenuBarView {
         case .downloading(let progress, let release):
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(lang.f("settings.downloading_v", String(describing: release.version), String(describing: Int(progress * 100))))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    Text(lang.f("settings.downloading_v", release.version, String(Int(progress * 100))))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Button(lang.s("settings.cancel")) {
                         updater.cancelDownload()
@@ -718,7 +608,7 @@ extension MenuBarView {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.75)
-                Text(lang.f("settings.verifying_v", String(describing: release.version)))
+                Text(lang.f("settings.verifying_v", release.version))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -761,30 +651,5 @@ extension MenuBarView {
                 }
             }
         }
-    }
-
-    var settingsFooterSection: some View {
-        HStack(spacing: 6) {
-            FooterIconButton(
-                systemName: "chevron.left",
-                tooltip: lang.s("logs.back_2")
-            ) {
-                showDeletePasswordConfirm = false
-                isEditingPassword = false
-                passwordInput = ""
-                controller.updater.clearTransientStatus()
-                currentPage = .main
-            }
-
-            Spacer()
-
-            FooterIconButton(
-                systemName: "power",
-                tooltip: lang.s("logs.quit_owlock")
-            ) {
-                NSApplication.shared.terminate(nil)
-            }
-        }
-        .padding(.top, 2)
     }
 }

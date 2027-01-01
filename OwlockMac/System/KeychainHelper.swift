@@ -108,17 +108,13 @@ public enum KeychainHelper {
     }
 
     private static func deleteWithSecurityCLI(account: String) -> Bool {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/security")
-        proc.arguments = ["delete-generic-password", "-s", service, "-a", account]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
         do {
-            try proc.run()
-            proc.waitUntilExit()
+            let status = try SubprocessRunner.runQuiet(
+                "/usr/bin/security",
+                arguments: ["delete-generic-password", "-s", service, "-a", account]
+            )
             // 0 = 删除成功；44 = errSecItemNotFound（已不存在）
-            return proc.terminationStatus == 0 || proc.terminationStatus == 44
+            return status == 0 || status == 44
         } catch {
             return false
         }

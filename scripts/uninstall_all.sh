@@ -74,8 +74,18 @@ rm -rf "$HOME/Library/Developer/Xcode/DerivedData"/NearWake-*(N)
 echo "✅ 已清除日志目录与 Xcode 编译缓存"
 
 # 7. 删除 /Applications/Owlock.app（删除应用本体后登录项也会自动失效）
-rm -rf /Applications/Owlock.app
-echo "✅ 已删除 /Applications/Owlock.app"
+TARGET_APP="/Applications/Owlock.app"
+if [[ -e "$TARGET_APP" ]]; then
+  if [[ -w "/Applications" && -w "$TARGET_APP" ]] && rm -rf "$TARGET_APP" 2>/dev/null; then
+    echo "✅ 已删除 $TARGET_APP"
+  else
+    echo "🔐 移除 $TARGET_APP 需要管理员权限："
+    sudo rm -rf "$TARGET_APP"
+    echo "✅ 已删除 $TARGET_APP"
+  fi
+else
+  echo "ℹ️  未检测到 $TARGET_APP"
+fi
 
 echo ""
 echo "🎉 Owlock 已 100% 无残留卸载完毕！"

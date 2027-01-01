@@ -1,0 +1,804 @@
+import Foundation
+import IOKit.pwr_mgt
+
+extension MacAppController {
+    // MARK: - Proximity & Screen Monitor Wiring
+
+    func bindProximityCallbacks() {
+        singleScanner.onDevicesUpdated = { [weak self] devices in
+            guard let self else { return }
+            self.singleDiscoveredDevices = devices.map { self.applyingAlias(to: $0) }
+        }
+        singleScanner.onTargetSignal = { [weak self] id, rssi in
+            self?.handleSingleModeSignal(deviceId: id, rawRSSI: rssi)
+        }
+        singleScanner.onLinkLost = { [weak self] id in
+            guard let self else { return }
+            let now = Date()
+            if let yieldUntil = self.lanYieldedUntil[id], yieldUntil > now {
+                return
+            }
+            var state = self.singleKeyStates[id] ?? SingleKeySignalState()
+            state.linkLostAt = now
+            self.singleKeyStates[id] = state
+            if self.lanConflictDetectionEnabled && self.lanSignalRelayEnabled {
+                self.lastLanHandoverTransitionAt = now
+                self.lanCoordinator.requestImmediateRefresh()
+            }
+        }
+
+        screenMonitor.cooldownSeconds = cooldownSeconds
+        screenMonitor.strictManualLock = strictManualLock
+        screenMonitor.onWakeAttempt = { [weak self] reason in
+            self?.handleWakeAttempt(reason: reason)
+        }
+        screenMonitor.onCooldownSkipped = { [weak self] remaining in
+            guard let self else { return }
+            let labelKey = self.screenMonitor.isAutoLeaveCooldown ? "@log.cooldown.auto" : "@log.cooldown.manual"
+            self.logEvent(
+                key: "log.cooldown.skipped",
+                category: .warn,
+                args: [labelKey, String(format: "%.1f", remaining)]
+            )
+        }
+        screenMonitor.onStrictManualLockBlocked = { [weak self] in
+            self?.logEvent(key: "log.strict_manual_lock.blocked", category: .warn)
+        }
+        screenMonitor.onLockStateChanged = { [weak self] isLocked in
+            self?.handleLockStateChanged(isLocked)
+        }
+    }
+
+    // MARK: - Lock State Transition
+
+    func handleLockStateChanged(_ isLocked: Bool) {
+        pendingWakeRetryUntil = nil
+        for key in singleKeyStates.keys {
+            singleKeyStates[key]?.linkLostAt = nil
+        }
+        wasPhonePresentInCurrentSession = false
+
+        if isLocked {
+            if isPaused && pauseUntilNextLock {
+                logEvent(key: "log.pause.ended_on_lock", category: .info)
+                resumeAutomation()
+            }
+            // 仅当由“离开自动锁屏”触发（15 秒内有效）、锁屏时蓝牙未见设备、或当前距离已在远端时立即进入“待走近唤醒”状态；
+            // 若设备就放在桌边时手动锁屏或闲置进屏保，保持未武装，绝不原地自动亮屏反复解开
+            let now = Date()
+            var wasUnattendedApproachSession = false
+            if let unlockAt = lastApproachUnlockCompletedAt {
+                let elapsed = now.timeIntervalSince(unlockAt)
+                if !userInteractedSinceApproachUnlock {
+                    if elapsed >= 2.5 && screenMonitor.currentHardwareIdleSeconds < elapsed - 2.0 {
+                        userInteractedSinceApproachUnlock = true
+                    } else {
+                        wasUnattendedApproachSession = true
+                    }
+                }
+            }
+            lastApproachUnlockCompletedAt = nil
+            userInteractedSinceApproachUnlock = false
+            suppressBorderlineApproachInCurrentLock = wasUnattendedApproachSession
+
+            let policy = proximityPolicy
+            let wasAutoLeave = lockedByAutoLeaveAt.map { now.timeIntervalSince($0) <= 15.0 } ?? false
+            var anyArmed = false
+            for dev in singleModeDevices {
+                var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
+                let keyAbsent = state.lastSeenAt.map { now.timeIntervalSince($0) > 15.0 } ?? true
+                let keyFar = state.filteredRSSI.map { Double($0) <= policy.effectiveApproachAwayThreshold } ?? false
+                let keyDeepFar = state.filteredRSSI.map { Double($0) <= policy.deepDepartureThreshold } ?? false
+                state.isApproachArmed = wasAutoLeave || keyAbsent || keyFar
+                state.hasConfirmedDeepDeparture = !wasUnattendedApproachSession && (keyAbsent || keyDeepFar)
+                state.deepDepartureSince = nil
+                state.veryDeepDepartureSince = nil
+                state.approachAwaySince = nil
+                state.consecutiveApproachHits = 0
+                state.linkLostAt = nil
+                state.farWeakWhileLockedSince = nil
+                state.hasReleasedWeakThisDeparture = false
+                singleKeyStates[dev.id] = state
+                if state.isApproachArmed { anyArmed = true }
+            }
+            lockedByAutoLeaveAt = nil
+            if isApproachUnlockActive {
+                if wasUnattendedApproachSession {
+                    logEvent(key: "log.approach.unattended_suppressed", category: .info)
+                } else if anyArmed {
+                    logEvent(key: "log.approach.ready_after_lock", category: .info)
+                }
+            }
+        } else {
+            lockedByAutoLeaveAt = nil
+            suppressBorderlineApproachInCurrentLock = false
+            for key in singleKeyStates.keys {
+                singleKeyStates[key]?.isApproachArmed = false
+                singleKeyStates[key]?.hasConfirmedDeepDeparture = false
+                singleKeyStates[key]?.deepDepartureSince = nil
+                singleKeyStates[key]?.veryDeepDepartureSince = nil
+                singleKeyStates[key]?.approachAwaySince = nil
+                singleKeyStates[key]?.consecutiveApproachHits = 0
+                singleKeyStates[key]?.farWeakWhileLockedSince = nil
+                singleKeyStates[key]?.hasReleasedWeakThisDeparture = false
+            }
+            // 若应用启动时正处于锁屏态导致未完成新版钥匙串归属交接，解锁回桌面后自动补做一次
+            prewarmKeychainAccessAfterBinaryChangeIfNeeded()
+        }
+        resetAutoLockTracking()
+        updateSingleRssiPollInterval()
+    }
+
+    // MARK: - Multi-Key Aggregation & Watchdog
+
+    func bestFreshFilteredSingleRSSI(now: Date = Date(), maxAge: TimeInterval = 15.0) -> Int? {
+        var best: Int? = nil
+        for dev in singleModeDevices {
+            guard let state = singleKeyStates[dev.id],
+                  let seen = state.lastSeenAt,
+                  now.timeIntervalSince(seen) <= maxAge,
+                  let rssi = state.filteredRSSI else { continue }
+            if best == nil || rssi > best! {
+                best = rssi
+            }
+        }
+        return best
+    }
+
+    func bestFreshEffectiveSingleKey(now: Date = Date(), maxAge: TimeInterval = 6.0) -> (device: SingleModeDevice, rssi: Int)? {
+        var best: (device: SingleModeDevice, rssi: Int)? = nil
+        for dev in singleModeDevices {
+            guard let state = singleKeyStates[dev.id],
+                  let seen = state.lastSeenAt,
+                  now.timeIntervalSince(seen) <= maxAge else { continue }
+            let eff: Int
+            if let f = state.filteredRSSI, let r = state.rawRSSI {
+                eff = max(f, r)
+            } else if let r = state.rawRSSI {
+                eff = r
+            } else if let f = state.filteredRSSI {
+                eff = f
+            } else {
+                continue
+            }
+            if best == nil || eff > best!.rssi {
+                best = (dev, eff)
+            }
+        }
+        return best
+    }
+
+    func startSingleModeMonitoring() {
+        singleKeyStates.removeAll()
+        isAddingSingleDevice = false
+        currentRSSI = nil
+        rssiHistory.removeAll()
+        pendingWakeRetryUntil = nil
+        weakSignalSince = nil
+        wasPhonePresentInCurrentSession = false
+        lockedByAutoLeaveAt = nil
+        isPhoneConnected = false
+
+        let lockedAtLaunch = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+        if lockedAtLaunch {
+            for dev in singleModeDevices {
+                var state = SingleKeySignalState()
+                state.isApproachArmed = true
+                singleKeyStates[dev.id] = state
+            }
+        }
+
+        singleScanner.setDiscoveringNewDevices(false)
+        singleScanner.setTargets(Set(singleModeDevices.map { $0.id }))
+        singleScanner.start()
+        if !singleModeDevices.isEmpty {
+            startSingleWatchdog()
+            if singleModeDevices.count > 1 {
+                setEventText(
+                    key: "status.monitoring_multi_keys",
+                    [singleModeDevices[0].name, String(singleModeDevices.count)]
+                )
+            } else {
+                setEventText(key: "status.monitoring", [singleModeDevices[0].name])
+            }
+        } else {
+            setEventText(key: "status.scanning_nearby_devices")
+        }
+        updateSystemSleepAssertion()
+        resetAutoLockTracking()
+        syncLanCoordinatorKeys()
+    }
+
+    func startSingleWatchdog() {
+        singleWatchdogTimer?.invalidate()
+        guard !singleModeDevices.isEmpty else { return }
+        singleWatchdogTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.checkSingleModeWatchdog()
+            }
+        }
+    }
+
+    func checkSingleModeWatchdog() {
+        guard !singleModeDevices.isEmpty else {
+            singleWatchdogTimer?.invalidate()
+            singleWatchdogTimer = nil
+            return
+        }
+        let now = Date()
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+
+        if activeLanRelayPeerName != nil, now.timeIntervalSince(lastLanRelayAcceptedAt) > 8.0 {
+            activeLanRelayPeerName = nil
+        }
+        refreshLanYieldedTargets(now: now)
+        lanCoordinator.checkConnectionHealth(now: now)
+        syncLanCoordinatorKeys(now: now)
+
+        // 多钥匙 OR 规则：只要任意一把钥匙最近有活跃信号，即未全部离开
+        let freshestSilence: TimeInterval = singleModeDevices.compactMap { dev in
+            singleKeyStates[dev.id]?.lastSeenAt.map { now.timeIntervalSince($0) }
+        }.min() ?? 999
+
+        if lockedNow {
+            // 跨进/跨出夜间免亮屏时段时自动切换锁屏轮询档位（3.0s <-> 1.0s），无变化时内部直接 O(1) 返回
+            updateSingleRssiPollInterval()
+            // 每把钥匙独立检测静默/链路超时武装（如手机 A 放桌上充电，手表 B 带走后独立武装，带回 B 即自动亮屏解锁）
+            for dev in singleModeDevices {
+                var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
+                let keySilence = state.lastSeenAt.map { now.timeIntervalSince($0) } ?? 999
+                // 锁屏下若超过 6 秒无信号，主动尝试自愈（前 30 秒每 6 秒自救一次，真正长时间离座后退避至每 20 秒）
+                if keySilence >= 6.0 {
+                    let recoveryInterval: TimeInterval = (keySilence < 30.0) ? 6.0 : 20.0
+                    if now.timeIntervalSince(state.lastRecoveryAttemptAt) >= recoveryInterval {
+                        state.lastRecoveryAttemptAt = now
+                        singleScanner.recoverTarget(id: dev.id, forceReconnect: keySilence >= 8.0)
+                    }
+                }
+                let keyLinkLost = state.linkLostAt.map { now.timeIntervalSince($0) >= autoLockDelaySeconds } ?? false
+                if keySilence >= 30.0 || keyLinkLost {
+                    state.smoother.reset()
+                    state.filteredRSSI = nil
+                    state.hasConfirmedDeepDeparture = true
+                    state.deepDepartureSince = nil
+                    state.veryDeepDepartureSince = nil
+                    suppressBorderlineApproachInCurrentLock = false
+                    if !state.isApproachArmed {
+                        state.isApproachArmed = true
+                        state.approachAwaySince = nil
+                        state.consecutiveApproachHits = 0
+                        logEvent(key: "log.approach.key_away", category: .lock, args: [dev.name])
+                    }
+                }
+                singleKeyStates[dev.id] = state
+            }
+            if freshestSilence >= 30.0 {
+                if isPhoneConnected {
+                    isPhoneConnected = false
+                    currentRSSI = nil
+                }
+            } else if let best = bestFreshFilteredSingleRSSI(now: now) {
+                currentRSSI = best
+            }
+        } else {
+            if let unlockAt = lastApproachUnlockCompletedAt, !userInteractedSinceApproachUnlock {
+                let elapsed = now.timeIntervalSince(unlockAt)
+                if elapsed >= 2.5 && screenMonitor.currentHardwareIdleSeconds < elapsed - 2.0 {
+                    userInteractedSinceApproachUnlock = true
+                }
+            }
+            let hasSharedRelayPeer = lanConflictDetectionEnabled
+                && lanSignalRelayEnabled
+                && lanConflicts.contains(where: { $0.peerRelayEnabled })
+            let hasActiveRelayPeer = hasSharedRelayPeer
+                && lanConflicts.contains(where: { $0.peerRelayEnabled && $0.peerHoldingActiveBLE })
+            let inLanHandoverGrace = lanConflictDetectionEnabled
+                && lanSignalRelayEnabled
+                && now.timeIntervalSince(lastLanHandoverTransitionAt) < 10.0
+            let silenceLimit = max(autoLockDelaySeconds + 10.0, 15.0) + ((hasActiveRelayPeer || inLanHandoverGrace) ? 5.0 : 0.0)
+            let linkLostGrace: TimeInterval = (hasSharedRelayPeer || inLanHandoverGrace)
+                ? max(autoLockDelaySeconds, 10.0)
+                : autoLockDelaySeconds
+
+            // 亮屏预警自救：在触达 15 秒判离锁屏前（静默 >= 6.5 秒即介入），主动解除卡死的 .connecting/假在线并刷新扫描
+            for dev in singleModeDevices {
+                var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
+                let keySilence = state.lastSeenAt.map { now.timeIntervalSince($0) } ?? 999
+                if keySilence >= 6.5 {
+                    let recoveryInterval: TimeInterval = (keySilence < silenceLimit) ? 5.0 : ((keySilence < 60.0) ? 10.0 : 20.0)
+                    if now.timeIntervalSince(state.lastRecoveryAttemptAt) >= recoveryInterval {
+                        state.lastRecoveryAttemptAt = now
+                        singleKeyStates[dev.id] = state
+                        singleScanner.recoverTarget(id: dev.id, forceReconnect: true)
+                    }
+                }
+            }
+
+            // 多钥匙下，必须「所有已绑定钥匙」都已超时静默或链路断开/跌破锁屏线，才判定用户离开
+            let allKeysGone = singleModeDevices.allSatisfy { dev in
+                guard let state = singleKeyStates[dev.id] else { return true }
+                let keySilence = state.lastSeenAt.map { now.timeIntervalSince($0) } ?? 999
+                if keySilence >= silenceLimit { return true }
+                if let lostAt = state.linkLostAt, now.timeIntervalSince(lostAt) >= linkLostGrace { return true }
+                if let f = state.filteredRSSI, Double(f) < lockRssiThreshold, keySilence >= autoLockDelaySeconds { return true }
+                return false
+            }
+            let anyKeyLinkLost = singleModeDevices.contains { dev in
+                guard let lostAt = singleKeyStates[dev.id]?.linkLostAt else { return false }
+                return now.timeIntervalSince(lostAt) >= linkLostGrace
+            }
+
+            if allKeysGone {
+                if isPhoneConnected && freshestSilence >= silenceLimit {
+                    isPhoneConnected = false
+                    currentRSSI = nil
+                }
+                if isAutoLockActive
+                    && wasPhonePresentInCurrentSession
+                    && !(leaveAction == .startScreenSaver && (screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()))
+                    && screenMonitor.currentHardwareIdleSeconds >= proximityPolicy.requiredIdleSecondsForAutoLock {
+                    if let deferReasonKey = autoLockDeferralReasonKey() {
+                        logAutoLockDeferredIfNeeded(deferReasonKey)
+                        return
+                    }
+                    for key in singleKeyStates.keys {
+                        singleKeyStates[key]?.linkLostAt = nil
+                    }
+                    logEvent(key: anyKeyLinkLost ? "log.lock.link_lost" : "log.lock.all_keys_gone", category: .lock)
+                    setEventText(key: "status.devices_left_screen_locked")
+                    executeAutoLeaveLock()
+                }
+            } else if let best = bestFreshFilteredSingleRSSI(now: now) {
+                currentRSSI = best
+            }
+        }
+    }
+
+    // MARK: - Signal Processing & Proximity Evaluation
+
+    func handleSingleModeSignal(deviceId: UUID, rawRSSI: Int, isLanRelay: Bool = false) {
+        guard let device = singleModeDevices.first(where: { $0.id == deviceId }) else { return }
+        let now = Date()
+        let policy = proximityPolicy
+        var state = singleKeyStates[deviceId] ?? SingleKeySignalState()
+        let prevRaw = state.rawRSSI
+        let filteredRSSI = state.smoother.filter(rawRSSI)
+        state.rawRSSI = rawRSSI
+        state.filteredRSSI = filteredRSSI
+        state.lastSeenAt = now
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+
+        if !isLanRelay {
+            state.localLastSeenAt = now
+            if activeLanRelayPeerName != nil {
+                activeLanRelayPeerName = nil
+            }
+            if let fp = MacLanCoordinator.fingerprint(for: device.name) {
+                if !lastPublishedActiveLocalFPs.contains(fp) {
+                    singleKeyStates[deviceId] = state
+                    syncLanCoordinatorKeys(now: now)
+                }
+                lanCoordinator.publishLocalRSSI(fingerprint: fp, rssi: filteredRSSI)
+
+                // 同局域网共享主机「弱信号主动让贤」：
+                // 仅当存在同局域网共享对端、且主机自身信号持续 3 秒弱于 (锁屏线 - 2 dB) 时，短暂让出蓝牙 4 秒给对端就近接管（15 秒冷却防乒乓）
+                let hasSharedPeer = lanConflictDetectionEnabled
+                    && lanSignalRelayEnabled
+                    && lanConflicts.contains(where: { $0.peerRelayEnabled })
+                if hasSharedPeer && Double(filteredRSSI) < lockRssiThreshold - 2.0 {
+                    if let since = state.weakForLanHandoverSince {
+                        if now.timeIntervalSince(since) >= 3.0 && now.timeIntervalSince(state.lastLanHandoverAt) >= 15.0 {
+                            state.weakForLanHandoverSince = nil
+                            state.lastLanHandoverAt = now
+                            lanCoordinator.publishLocalKeyYield(fingerprint: fp)
+                            lanYieldedUntil[deviceId] = now.addingTimeInterval(4.0)
+                            refreshLanYieldedTargets(now: now)
+                        }
+                    } else {
+                        state.weakForLanHandoverSince = now
+                    }
+                } else {
+                    state.weakForLanHandoverSince = nil
+                }
+            }
+
+            // 锁屏后跨房间远距离弱信号主动放手（仅本次离开触发 1 次，避免单机反复断连）
+            if lockedNow && Double(filteredRSSI) <= policy.farWeakReleaseThreshold {
+                if !state.hasReleasedWeakThisDeparture {
+                    if let since = state.farWeakWhileLockedSince {
+                        if now.timeIntervalSince(since) >= 5.0 {
+                            state.hasReleasedWeakThisDeparture = true
+                            state.farWeakWhileLockedSince = nil
+                            singleKeyStates[deviceId] = state
+                            singleScanner.releaseWeakConnectionForHandover(id: deviceId, reconnectDelay: 4.0)
+                        }
+                    } else {
+                        state.farWeakWhileLockedSince = now
+                    }
+                }
+            } else if Double(filteredRSSI) >= lockRssiThreshold {
+                state.farWeakWhileLockedSince = nil
+                state.hasReleasedWeakThisDeparture = false
+            }
+        }
+        state.lastRecoveryAttemptAt = .distantPast
+        if state.linkLostAt != nil, Double(max(rawRSSI, filteredRSSI)) >= lockRssiThreshold {
+            state.linkLostAt = nil
+        }
+
+        // 走近趋势快测：锁屏待解锁状态下若信号相对上一包快速回升 >= 6 dB（但尚未触达解锁线），
+        // 0.5 秒后主动补测一次 readRSSI()，压短揣兜/快步回桌解锁延迟
+        if !isLanRelay,
+           lockedNow,
+           let prev = prevRaw,
+           (rawRSSI - prev) >= 6,
+           Double(max(rawRSSI, filteredRSSI)) < policy.effectiveApproachUnlockThreshold(
+               hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture,
+               suppressedBorderline: suppressBorderlineApproachInCurrentLock
+           ),
+           (isApproachUnlockActive && state.isApproachArmed) || pendingWakeRetryUntil != nil,
+           now.timeIntervalSince(state.lastTrendProbeAt) >= 0.8 {
+            state.lastTrendProbeAt = now
+            singleScanner.readRSSISoon(after: 0.5, for: deviceId)
+        }
+
+        singleKeyStates[deviceId] = state
+
+        // 多钥匙聚合：取所有活跃钥匙中信号最强者用于曲线显示、状态栏与离桌判断
+        let aggregateFiltered = bestFreshFilteredSingleRSSI(now: now) ?? filteredRSSI
+        currentRSSI = aggregateFiltered
+        recordRSSISample(aggregateFiltered)
+
+        if !isPhoneConnected {
+            isPhoneConnected = true
+            setEventText(key: "status.nearby", [device.name])
+        }
+
+        if lockedNow {
+            let effective = max(rawRSSI, filteredRSSI)
+            // 1. 若用户刚按过键鼠正在等蓝牙信号包，任意一把钥匙达标即刻解锁（严格遵守主开关、严格手动锁屏及冷却期保护）
+            if let retryUntil = pendingWakeRetryUntil {
+                if now <= retryUntil,
+                   isInputUnlockActive,
+                   !screenMonitor.isManualLockStrictlyBlocked,
+                   screenMonitor.remainingCooldownSeconds <= 0 {
+                    if Double(effective) >= rssiThreshold {
+                        pendingWakeRetryUntil = nil
+                        performSingleModeUnlock(rssi: effective, deviceName: device.name, isApproachWake: false)
+                        return
+                    }
+                } else if now > retryUntil || !isInputUnlockActive || screenMonitor.isManualLockStrictlyBlocked {
+                    pendingWakeRetryUntil = nil
+                }
+            }
+            // 2. 每把钥匙独立评估「离开 → 走近自动亮屏解锁」
+            evaluateSingleKeyApproachUnlock(device: device, rawRSSI: rawRSSI, filteredRSSI: filteredRSSI, effectiveRSSI: effective)
+        } else {
+            if Double(aggregateFiltered) >= lockRssiThreshold {
+                wasPhonePresentInCurrentSession = true
+            }
+            // 多钥匙防误锁：只要任意一把钥匙信号仍 >= 锁屏阈值，aggregateFiltered 就 >= 锁屏阈值，绝不误锁
+            evaluateAutoLock(rssi: aggregateFiltered)
+        }
+    }
+
+    /// 多钥匙独立评估「离开 → 走近自动亮屏解锁」：
+    /// 留在桌边充电的设备 A 不会误触发，而随身带走的设备 B 离开后再走近即可独立触发亮屏解锁
+    private func evaluateSingleKeyApproachUnlock(
+        device: SingleModeDevice,
+        rawRSSI: Int,
+        filteredRSSI: Int,
+        effectiveRSSI: Int
+    ) {
+        guard isApproachUnlockActive,
+              hasActivePairedDevice,
+              hasPassword else {
+            return
+        }
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+        guard lockedNow else { return }
+
+        let policy = proximityPolicy
+        var state = singleKeyStates[device.id] ?? SingleKeySignalState()
+        let now = Date()
+
+        // 深度离开判定去毛刺：需平滑信号持续跌破深度离开线满 3 秒，才确认人已真正远离（防单包毛刺提前解除滞回保护）
+        if Double(filteredRSSI) <= policy.deepDepartureThreshold {
+            if let since = state.deepDepartureSince {
+                if now.timeIntervalSince(since) >= 3.0 {
+                    state.hasConfirmedDeepDeparture = true
+                }
+            } else {
+                state.deepDepartureSince = now
+            }
+        } else {
+            state.deepDepartureSince = nil
+        }
+
+        // 若本轮处于「无人操作自动回锁」防循环抑制态，仅在真正彻底离开房间（持续极弱满 5 秒或蓝牙静默断开）时才解除抑制
+        if suppressBorderlineApproachInCurrentLock {
+            if Double(filteredRSSI) <= policy.veryDeepDepartureThreshold {
+                if let since = state.veryDeepDepartureSince {
+                    if now.timeIntervalSince(since) >= 5.0 {
+                        suppressBorderlineApproachInCurrentLock = false
+                        state.hasConfirmedDeepDeparture = true
+                        state.veryDeepDepartureSince = nil
+                    }
+                } else {
+                    state.veryDeepDepartureSince = now
+                }
+            } else {
+                state.veryDeepDepartureSince = nil
+            }
+        }
+
+        if !state.isApproachArmed {
+            if Double(effectiveRSSI) <= policy.effectiveApproachAwayThreshold {
+                if let since = state.approachAwaySince {
+                    if now.timeIntervalSince(since) >= autoLockDelaySeconds {
+                        state.isApproachArmed = true
+                        state.approachAwaySince = nil
+                        state.consecutiveApproachHits = 0
+                        logEvent(key: "log.approach.key_sustained_away", category: .lock, args: [device.name, String(effectiveRSSI)])
+                    }
+                } else {
+                    state.approachAwaySince = now
+                }
+            } else {
+                state.approachAwaySince = nil
+            }
+            singleKeyStates[device.id] = state
+            return
+        }
+
+        // 严格手动锁屏模式或冷却期内暂不触发
+        guard !screenMonitor.isManualLockStrictlyBlocked,
+              screenMonitor.remainingCooldownSeconds <= 0 else {
+            singleKeyStates[device.id] = state
+            return
+        }
+
+        let targetRSSI = policy.effectiveApproachUnlockThreshold(
+            hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture,
+            suppressedBorderline: suppressBorderlineApproachInCurrentLock
+        )
+        if Double(effectiveRSSI) >= targetRSSI {
+            if isApproachBlockedByQuietHours() {
+                state.consecutiveApproachHits = 0
+                singleKeyStates[device.id] = state
+                return
+            }
+            // 瞬时命中条件（避免白等 iOS 锁屏 1.05s BLE 连接间隔）：
+            // 1) 信号超过阈值 +4 dB；或
+            // 2) 原始信号与多包平滑滤波值双双达到阈值（已经过多包滤波证实，绝非单包毛刺）
+            let instantHit = Double(effectiveRSSI) >= targetRSSI + 4.0
+                || (Double(rawRSSI) >= targetRSSI && Double(filteredRSSI) >= targetRSSI)
+            state.consecutiveApproachHits += instantHit ? 2 : 1
+            if state.consecutiveApproachHits == 1 {
+                singleKeyStates[device.id] = state
+                singleScanner.readRSSISoon(after: 0.3, for: device.id)
+            } else if state.consecutiveApproachHits >= 2 {
+                // 消费本轮所有钥匙的武装状态，防止另一把钥匙在解锁瞬间重复触发
+                for key in singleKeyStates.keys {
+                    singleKeyStates[key]?.isApproachArmed = false
+                    singleKeyStates[key]?.hasConfirmedDeepDeparture = false
+                    singleKeyStates[key]?.deepDepartureSince = nil
+                    singleKeyStates[key]?.veryDeepDepartureSince = nil
+                    singleKeyStates[key]?.approachAwaySince = nil
+                    singleKeyStates[key]?.consecutiveApproachHits = 0
+                }
+
+                let saverActive = screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()
+                pendingWakeReason = saverActive ? "approach_screensaver" : "approach_wake"
+                performSingleModeUnlock(rssi: effectiveRSSI, deviceName: device.name, isApproachWake: true)
+            }
+        } else {
+            state.consecutiveApproachHits = 0
+            singleKeyStates[device.id] = state
+        }
+    }
+
+    // MARK: - Unlock & Sudo Dispatch
+
+    private func performSingleModeUnlock(rssi: Int, deviceName: String? = nil, isApproachWake: Bool) {
+        let fromScreenSaver = (pendingWakeReason == "screensaver_input"
+            || pendingWakeReason == "screensaver_wake"
+            || pendingWakeReason == "approach_screensaver")
+            || screenMonitor.isScreenSaverActive
+            || MacScreenMonitor.isScreenSaverWindowOnScreen()
+        let wakeAt = isApproachWake ? nil : screenMonitor.lastWakeInputAt
+        let usedKeyboard = isApproachWake ? false : screenMonitor.lastWakeUsedKeyboard
+        let usedEnterKey = isApproachWake ? false : screenMonitor.lastWakeUsedEnterKey
+        pendingWakeReason = nil
+
+        let keyLabel = deviceName.map { "\($0) · " } ?? ""
+        if isApproachWake {
+            screenMonitor.suppressInputTrigger()
+            logEvent(key: "log.unlock.approach_start", category: .info, args: [keyLabel, String(rssi)])
+        } else {
+            logEvent(key: "log.unlock.input_start", category: .info, args: [keyLabel, String(rssi)])
+        }
+
+        let unlockStartedAt = Date()
+        let started = MacUnlocker.wakeAndUnlock(
+            fromScreenSaver: fromScreenSaver,
+            usedKeyboardToWake: usedKeyboard,
+            usedEnterKeyToWake: usedEnterKey,
+            wakeInputAt: wakeAt,
+            programmaticWake: isApproachWake,
+            completion: { [weak self] unlocked, attempt in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if unlocked {
+                        if isApproachWake {
+                            self.lastApproachUnlockCompletedAt = Date()
+                            self.userInteractedSinceApproachUnlock = false
+                        } else {
+                            self.lastApproachUnlockCompletedAt = nil
+                            self.userInteractedSinceApproachUnlock = true
+                        }
+                        self.recordDesktopUnlockStat(firstRound: attempt <= 1)
+                        self.triggerReturnShortcutIfConfigured()
+                        let elapsed = Date().timeIntervalSince(unlockStartedAt)
+                        let modeKey = attempt <= 1 ? "@log.unlock.tag.first_round" : "@log.unlock.tag.retry_round"
+                        self.setEventText(key: "status.auto_unlocked_dbm", [String(rssi)])
+                        self.logEvent(key: "log.unlock.success", category: .unlock, args: [modeKey, String(format: "%.1f", elapsed)])
+                    } else {
+                        self.setEventText(key: "status.unlock_failed_check_password_or")
+                        self.logEvent(key: "log.unlock.failed", category: .warn)
+                    }
+                }
+            }
+        )
+        if !started {
+            setEventText(key: "status.unlock_failed_no_saved_login")
+        }
+    }
+
+    func handleWakeAttempt(reason: String) {
+        guard isInputUnlockActive, !screenMonitor.isManualLockStrictlyBlocked else { return }
+        let freshBest = bestFreshEffectiveSingleKey(maxAge: 6.0)
+        let signalArg = freshBest.map { "\($0.rssi) dBm" } ?? "@log.wake.signal_none"
+        logEvent(key: "log.wake.detected", category: .info, args: [reason, signalArg])
+        guard !singleModeDevices.isEmpty else {
+            setEventText(key: "status.select_a_bluetooth_device_first")
+            return
+        }
+        guard hasPassword else {
+            setEventText(key: "status.wake_detected_but_no_password")
+            return
+        }
+        pendingWakeReason = reason
+        if let best = freshBest {
+            if Double(best.rssi) >= rssiThreshold {
+                performSingleModeUnlock(rssi: best.rssi, deviceName: best.device.name, isApproachWake: false)
+            } else {
+                // 信号刚好差一点：给 3 秒重试窗口并立即向所有钥匙补读一次，任意钥匙达标即自动解锁
+                pendingWakeRetryUntil = Date().addingTimeInterval(3.0)
+                singleScanner.readRSSINow()
+                lanCoordinator.requestImmediateRefresh()
+                setEventText(key: "log.wake.too_far", [best.device.name, String(best.rssi), String(Int(rssiThreshold))])
+                logEvent(key: "log.wake.too_far", category: .warn, args: [best.device.name, String(best.rssi), String(Int(rssiThreshold))])
+            }
+        } else {
+            pendingWakeRetryUntil = Date().addingTimeInterval(5.0)
+            // 若暂无 6 秒内新鲜信号，同时向局域网共享对端请求立即回传，并解除让渡让本机 BLE 立刻补扫抢连
+            if !lanYieldedUntil.isEmpty {
+                lanYieldedUntil.removeAll()
+                singleScanner.setLanYieldedTargets([])
+            }
+            lanCoordinator.requestImmediateRefresh()
+            singleScanner.readRSSINow()
+            setEventText(key: "status.screen_awake_waiting_for_ble")
+        }
+    }
+
+    // MARK: - Auto-Lock & Power Assertion
+
+    /// 开启“走近自动解锁”时，允许显示器正常息屏与进屏保，但防止 Mac 主机进入深度 CPU 挂起，确保随时走近都能秒亮屏
+    func updateSystemSleepAssertion() {
+        let shouldHold = isApproachUnlockActive && hasActivePairedDevice && hasPassword
+        if shouldHold && systemSleepAssertionID == 0 {
+            var id: IOPMAssertionID = 0
+            let kr = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "Owlock Approach Auto-Unlock" as CFString,
+                &id
+            )
+            if kr == kIOReturnSuccess {
+                systemSleepAssertionID = id
+            }
+        } else if !shouldHold && systemSleepAssertionID != 0 {
+            IOPMAssertionRelease(systemSleepAssertionID)
+            systemSleepAssertionID = 0
+        }
+    }
+
+    func resetAutoLockTracking() {
+        weakSignalSince = nil
+    }
+
+    /// 检查是否因看剧/会议/演示（阻止息屏断言）或正在播放声音而暂缓自动锁屏
+    private func autoLockDeferralReasonKey() -> String? {
+        if preventLockOnDisplayAssertion && MacSystemGuard.isDisplaySleepPreventedByOtherApps() {
+            return "log.lock.deferred_display"
+        }
+        if preventLockOnAudioPlayback && MacSystemGuard.isAudioOutputActive() {
+            return "log.lock.deferred_audio"
+        }
+        return nil
+    }
+
+    private func logAutoLockDeferredIfNeeded(_ reasonKey: String) {
+        let now = Date()
+        guard now.timeIntervalSince(lastAutoLockDeferLogAt) >= 60.0 else { return }
+        lastAutoLockDeferLogAt = now
+        logEvent(key: reasonKey, category: .warn)
+    }
+
+    /// 夜间免亮屏时段检查：仅抑制靠近自动亮屏，不影响碰键鼠解锁；日志每 10 分钟最多记录一次
+    private func isApproachBlockedByQuietHours() -> Bool {
+        guard quietHoursEnabled,
+              MacQuietHours.isInQuietWindow(startHour: quietStartHour, endHour: quietEndHour) else {
+            return false
+        }
+        let now = Date()
+        if now.timeIntervalSince(lastQuietHoursSkipLogAt) >= 600.0 {
+            lastQuietHoursSkipLogAt = now
+            logEvent(
+                key: "log.quiet_hours.skipped",
+                category: .info,
+                args: [MacQuietHours.formatHour(quietStartHour), MacQuietHours.formatHour(quietEndHour)]
+            )
+        }
+        return true
+    }
+
+    /// 统一执行离开自动锁屏：原子复位本轮在场标记并记录时间戳（15 秒内有效），按偏好先暂停媒体，再执行设定的离开动作并触发快捷指令
+    private func executeAutoLeaveLock() {
+        wasPhonePresentInCurrentSession = false
+        weakSignalSince = nil
+        lockedByAutoLeaveAt = Date()
+        if pauseMediaOnLeaveLock {
+            MacSystemGuard.pauseMediaPlayback()
+        }
+        recordAutoLockStat()
+        let leaveName = leaveShortcutName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !leaveName.isEmpty {
+            MacShortcutsRunner.runShortcut(named: leaveName)
+            logEvent(key: "log.shortcut.leave", category: .info, args: [leaveName])
+        }
+        screenMonitor.markAutoLeaveLock()
+        MacUnlocker.performLeaveAction(leaveAction)
+    }
+
+    private func evaluateAutoLock(rssi: Int) {
+        guard isAutoLockActive,
+              wasPhonePresentInCurrentSession,
+              !screenMonitor.isScreenLocked,
+              !MacScreenMonitor.queryCurrentLockState(),
+              !(leaveAction == .startScreenSaver && (screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen())) else {
+            weakSignalSince = nil
+            return
+        }
+        if Double(rssi) < lockRssiThreshold {
+            if weakSignalSince == nil {
+                weakSignalSince = Date()
+            } else if let since = weakSignalSince,
+                      Date().timeIntervalSince(since) >= autoLockDelaySeconds,
+                      screenMonitor.currentHardwareIdleSeconds >= proximityPolicy.requiredIdleSecondsForAutoLock {
+                if let deferReasonKey = autoLockDeferralReasonKey() {
+                    logAutoLockDeferredIfNeeded(deferReasonKey)
+                    return
+                }
+                weakSignalSince = nil
+                logEvent(key: "log.lock.weak_signal", category: .lock, args: [String(rssi), String(Int(lockRssiThreshold))])
+                setEventText(key: "status.left_desk_dbm_screen_locked", [String(rssi)])
+                executeAutoLeaveLock()
+            }
+        } else {
+            weakSignalSince = nil
+        }
+    }
+}

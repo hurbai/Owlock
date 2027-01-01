@@ -8,7 +8,7 @@ import CryptoKit
 @MainActor
 final class MacLanCoordinator {
     static let serviceType = "_owlock._tcp"
-    private static let instanceIdDefaultsKey = "owlock_lan_instance_id"
+    private static let instanceIdDefaultsKey = OwlockDefaults.Key.lanInstanceId
 
     struct LocalKeyDescriptor: Equatable {
         let id: UUID
@@ -114,7 +114,6 @@ final class MacLanCoordinator {
     private final class OutgoingSubscription {
         let peerId: String
         let peerHostName: String
-        let endpoint: NWEndpoint
         let connection: NWConnection
         var subscribedKeys: Set<String>
         var buffer = Data()
@@ -123,10 +122,9 @@ final class MacLanCoordinator {
         var lastDataReceivedAt = Date()
         var pendingPingSentAt: Date? = nil
 
-        init(peerId: String, peerHostName: String, endpoint: NWEndpoint, connection: NWConnection, keys: Set<String>) {
+        init(peerId: String, peerHostName: String, connection: NWConnection, keys: Set<String>) {
             self.peerId = peerId
             self.peerHostName = peerHostName
-            self.endpoint = endpoint
             self.connection = connection
             self.subscribedKeys = keys
         }
@@ -134,8 +132,10 @@ final class MacLanCoordinator {
     private var outgoingSubscriptions: [String: OutgoingSubscription] = [:]
     private var retryTimers: [String: Timer] = [:]
 
-    init() {
-        if let saved = UserDefaults.standard.string(forKey: Self.instanceIdDefaultsKey), saved.count == 8 {
+    init(instanceId overrideInstanceId: String? = nil) {
+        if let overrideInstanceId, !overrideInstanceId.isEmpty {
+            self.instanceId = overrideInstanceId
+        } else if let saved = UserDefaults.standard.string(forKey: Self.instanceIdDefaultsKey), saved.count == 8 {
             self.instanceId = saved
         } else {
             let generated = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(8))
@@ -146,6 +146,20 @@ final class MacLanCoordinator {
         let fallback = ProcessInfo.processInfo.hostName.replacingOccurrences(of: ".local", with: "")
         let chosen = (rawHost?.isEmpty == false ? rawHost! : fallback)
         self.localHostName = Self.truncateUTF8(chosen.isEmpty ? "Mac" : chosen, maxBytes: 36)
+    }
+
+    deinit {
+        for timer in retryTimers.values {
+            timer.invalidate()
+        }
+        for sub in outgoingSubscriptions.values {
+            sub.connection.cancel()
+        }
+        for sub in incomingSubscribers.values {
+            sub.connection.cancel()
+        }
+        browser?.cancel()
+        listener?.cancel()
     }
 
     // MARK: - Public API
@@ -718,7 +732,6 @@ final class MacLanCoordinator {
         let sub = OutgoingSubscription(
             peerId: peer.id,
             peerHostName: peer.hostName,
-            endpoint: peer.endpoint,
             connection: conn,
             keys: keys
         )
@@ -825,7 +838,7 @@ final class MacLanCoordinator {
         guard discoveryEnabled, relayEnabled else { return }
         retryTimers[peerId]?.invalidate()
         retryTimers[peerId] = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 self.retryTimers.removeValue(forKey: peerId)
                 self.recomputeConflictsAndRelay()

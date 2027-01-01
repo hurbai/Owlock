@@ -219,16 +219,16 @@
 "settings.pause_media_on_leave" = "離開時暫停媒體播放";
 "settings.quiet_hours_no_approach_wake" = "夜間免亮屏時段";
 "settings.re_enter_password" = "重新錄入解鎖密碼";
-"settings.re_signing_with_local_cert" = "正在使用本機固定憑證簽名…";
+"settings.re_signing_with_local_cert" = "正在使用本機固定憑證簽章…";
 "settings.refresh_shortcuts" = "重新整理捷徑列表";
 "settings.remove_login_password_from_keychain" = "確認從本機鑰匙圈中刪除開機密碼？刪除後將無法自動解鎖 Mac。";
 "settings.remove_saved_password" = "刪除已儲存的密碼";
 "settings.retry" = "重試";
 "settings.run_pam_install_script_once" = "需執行一次 PAM 安裝腳本";
 "settings.same_desk_signal_sharing" = "同區域網路訊號共享";
-"settings.security_and_multi_mac" = "安全與多機協作";
 "settings.save" = "儲存";
 "settings.saved" = "已儲存";
+"settings.security_and_multi_mac" = "安全與多機協作";
 "settings.shortcuts_automation" = "捷徑自動化連動";
 "settings.skip_lock_for_video_calls" = "影片/會議防誤鎖";
 "settings.skip_lock_on_audio_output" = "播放音訊時防誤鎖";
@@ -267,6 +267,7 @@
 "status.locked_touch_key_mouse_after" = "已鎖屏，%1$@ 秒後動鍵鼠即可測試自動解鎖";
 "status.logs_cleared" = "執行日誌已清空";
 "status.monitoring" = "正在監測 %1$@";
+"status.monitoring_multi_keys" = "正在監測 %1$@ 等 %2$@ 把鑰匙";
 "status.nearby" = "%1$@ 在附近";
 "status.password_removed_from_keychain" = "已從鑰匙圈刪除儲存的開機密碼";
 "status.password_saved_to_keychain" = "開機密碼已加密儲存至鑰匙圈";
@@ -283,6 +284,7 @@
 "status.select_a_nearby_bluetooth_device" = "請選擇附近的藍牙裝置";
 "status.unlock_failed_check_password_or" = "未解開鎖屏，請檢查密碼或權限";
 "status.unlock_failed_no_saved_login" = "解鎖失敗：未找到儲存的開機密碼";
+"status.waiting" = "等待中";
 "status.wake_detected_but_no_password" = "偵測到喚醒，但未設定開機密碼";
 
 /* MARK: - ui */
@@ -302,4 +304,3 @@
 "update.package_sha_256_checksum_mismatch" = "安裝包 SHA-256 校驗不符，已中止更新";
 "update.skip_for_now" = "暫不";
 "update.update_check_failed_http" = "檢查更新失敗（HTTP %1$@）";
-"status.waiting" = "等待中";

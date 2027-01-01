@@ -1,6 +1,246 @@
 import SwiftUI
 
+// MARK: - Panel Metrics & Theme
+
+enum OwlockPanelMetrics {
+    static let width: CGFloat = 316
+    static let defaultAnchoredHeight: CGFloat = 480
+    static let minAnchoredHeight: CGFloat = 360
+    static let maxAnchoredHeight: CGFloat = 760
+}
+
+enum OwlockTheme {
+    static func uiGreen(_ colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color(red: 0.28, green: 0.84, blue: 0.48) : .green
+    }
+
+    static func uiOrange(_ colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color(red: 0.95, green: 0.56, blue: 0.16) : .orange
+    }
+
+    static func uiOrangeButtonFill(_ colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color(red: 0.82, green: 0.43, blue: 0.08) : .orange
+    }
+
+    static func uiRedButtonFill(_ colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color(red: 0.78, green: 0.17, blue: 0.19) : .red
+    }
+
+    static func uiBlue(_ colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? Color(red: 0.36, green: 0.65, blue: 1.0) : .blue
+    }
+}
+
+// MARK: - Shared UI Controls
+
+struct SegmentedPillOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let title: String
+    let help: String?
+
+    var id: Value { value }
+
+    init(value: Value, title: String, help: String? = nil) {
+        self.value = value
+        self.title = title
+        self.help = help
+    }
+}
+
+struct SegmentedPillControl<Value: Hashable>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Binding var selection: Value
+    let options: [SegmentedPillOption<Value>]
+    var fontSize: CGFloat = 10.5
+    var horizontalPadding: CGFloat = 7
+    var verticalPadding: CGFloat = 2.5
+    var onSelect: ((Value) -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                segmentButton(option: option, isSelected: selection == option.value)
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func segmentButton(option: SegmentedPillOption<Value>, isSelected: Bool) -> some View {
+        let button = Button {
+            selection = option.value
+            onSelect?(option.value)
+        } label: {
+            Text(option.title)
+                .font(.system(size: fontSize, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? .primary : .secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, horizontalPadding)
+                .padding(.vertical, verticalPadding)
+                .background(
+                    Group {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color(nsColor: .controlBackgroundColor))
+                        }
+                    }
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        if let helpText = option.help {
+            button.help(helpText)
+        } else {
+            button
+        }
+    }
+}
+
+struct RssiSliderSection: View {
+    let title: String
+    @Binding var value: Double
+    let fartherLabel: String
+    let closerLabel: String
+    let lang: AppLanguage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(lang.distanceText(for: value)) (\(Int(value.rounded())) dBm)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { value },
+                    set: { value = $0.rounded() }
+                ),
+                in: OwlockDefaults.minRssiThreshold ... OwlockDefaults.maxRssiThreshold
+            )
+            .controlSize(.small)
+            HStack {
+                Text(fartherLabel)
+                Spacer()
+                Text(closerLabel)
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.tertiary)
+        }
+    }
+}
+
+struct CalibrationStepBox<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            content()
+        }
+        .padding(8)
+        .background(OwlockTheme.uiBlue(colorScheme).opacity(colorScheme == .dark ? 0.12 : 0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+struct PanelNavRow<Trailing: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let backTitle: String
+    let onBack: () -> Void
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onBack) {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(backTitle)
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(OwlockTheme.uiBlue(colorScheme))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            trailing()
+        }
+        .padding(.horizontal, 3)
+        .padding(.top, 1)
+    }
+}
+
+struct ToggleRow: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+            Spacer()
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+    }
+}
+
+struct ActionBannerView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let iconName: String
+    let title: String
+    let subtitle: String
+    let actionTitle: String
+    let action: () -> Void
+
+    var body: some View {
+        let tint = OwlockTheme.uiOrange(colorScheme)
+        HStack(spacing: 8) {
+            Image(systemName: iconName)
+                .foregroundStyle(tint)
+                .font(.system(size: 14))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(action: action) {
+                Text(actionTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(OwlockTheme.uiOrangeButtonFill(colorScheme))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .background(tint.opacity(colorScheme == .dark ? 0.18 : 0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .compositingGroup()
+    }
+}
+
+// MARK: - Signal History Chart
+
 struct SignalHistoryChart: View {
+    @Environment(\.colorScheme) private var colorScheme
     let samples: [RSSISample]
     let unlockThreshold: Double?
     let lockThreshold: Double?
@@ -11,6 +251,9 @@ struct SignalHistoryChart: View {
     private let maxRSSI: Double = -35
 
     var body: some View {
+        let green = OwlockTheme.uiGreen(colorScheme)
+        let orange = OwlockTheme.uiOrange(colorScheme)
+
         VStack(spacing: 4) {
             Canvas { context, size in
                 let w = size.width
@@ -31,7 +274,7 @@ struct SignalHistoryChart: View {
                     path.addLine(to: CGPoint(x: w, y: y))
                     context.stroke(
                         path,
-                        with: .color(Color.green.opacity(0.55)),
+                        with: .color(green.opacity(0.55)),
                         style: StrokeStyle(lineWidth: 1, dash: [2.5, 2.5])
                     )
                 }
@@ -44,7 +287,7 @@ struct SignalHistoryChart: View {
                     path.addLine(to: CGPoint(x: w, y: y))
                     context.stroke(
                         path,
-                        with: .color(Color.orange.opacity(0.6)),
+                        with: .color(orange.opacity(0.6)),
                         style: StrokeStyle(lineWidth: 1, dash: [4, 2.5])
                     )
                 }
@@ -132,7 +375,7 @@ struct SignalHistoryChart: View {
                 if unlockThreshold != nil {
                     HStack(spacing: 3) {
                         RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.green.opacity(0.75))
+                            .fill(green.opacity(0.75))
                             .frame(width: 8, height: 1.5)
                         Text(lang.s("ui.unlock"))
                     }
@@ -142,7 +385,7 @@ struct SignalHistoryChart: View {
                 if lockThreshold != nil {
                     HStack(spacing: 3) {
                         RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.orange.opacity(0.8))
+                            .fill(orange.opacity(0.8))
                             .frame(width: 8, height: 1.5)
                         Text(lang.s("ui.lock"))
                     }
@@ -153,6 +396,8 @@ struct SignalHistoryChart: View {
         }
     }
 }
+
+// MARK: - Slim Scroll View
 
 struct SlimScrollView<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
@@ -178,8 +423,8 @@ struct SlimScrollView<Content: View>: View {
                             .background(HideNativeScroller())
                     }
                     .scrollIndicators(.never)
-                    .onScrollGeometryChange(for: LogScrollMetrics.self) { geo in
-                        LogScrollMetrics(
+                    .onScrollGeometryChange(for: ScrollViewMetrics.self) { geo in
+                        ScrollViewMetrics(
                             offsetY: geo.contentOffset.y,
                             contentHeight: geo.contentSize.height,
                             viewportHeight: geo.containerSize.height
@@ -263,7 +508,7 @@ struct SlimScrollView<Content: View>: View {
     }
 }
 
-struct LogScrollMetrics: Equatable {
+struct ScrollViewMetrics: Equatable {
     let offsetY: CGFloat
     let contentHeight: CGFloat
     let viewportHeight: CGFloat
@@ -315,11 +560,11 @@ struct HideNativeScroller: NSViewRepresentable {
     }
 }
 
+// MARK: - Footer & Card Styling
+
 struct FooterIconButton: View {
     let systemName: String
     let tooltip: String
-    var isActive: Bool = false
-    var activeColor: Color = .accentColor
     let action: () -> Void
 
     @State private var isHovered = false
@@ -328,15 +573,11 @@ struct FooterIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isActive ? activeColor : (isHovered ? .primary : .secondary))
+                .foregroundStyle(isHovered ? .primary : .secondary)
                 .frame(width: 28, height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(
-                            isActive
-                                ? activeColor.opacity(0.18)
-                                : Color.primary.opacity(isHovered ? 0.12 : 0.06)
-                        )
+                        .fill(Color.primary.opacity(isHovered ? 0.12 : 0.06))
                 )
         }
         .buttonStyle(.plain)

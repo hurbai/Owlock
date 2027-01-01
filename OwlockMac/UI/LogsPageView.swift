@@ -1,72 +1,61 @@
 import SwiftUI
 
-extension MenuBarView {
+struct LogsPageView: View {
+    @ObservedObject var controller: MacAppController
+    let anchoredPageHeight: CGFloat
+    let onBack: () -> Void
 
-    // MARK: - Logs Page
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var logKeyOnly = true
+    @State private var recentLogs: [MacAppController.LogEntry] = []
+    @State private var hasLoadedLogs = false
 
-    var logsNavRow: some View {
-        HStack(spacing: 6) {
-            Button {
-                currentPage = .main
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 10.5, weight: .semibold))
-                    Text(lang.s("logs.back"))
-                        .font(.system(size: 11.5, weight: .medium))
+    private var lang: AppLanguage { controller.appLanguage }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                PanelNavRow(backTitle: lang.s("logs.back"), onBack: onBack) {
+                    SegmentedPillControl(
+                        selection: $logKeyOnly,
+                        options: [
+                            SegmentedPillOption(value: true, title: lang.s("logs.key")),
+                            SegmentedPillOption(value: false, title: lang.s("logs.all"))
+                        ],
+                        onSelect: { _ in reloadLogs() }
+                    )
                 }
-                .foregroundStyle(uiBlue)
-                .contentShape(Rectangle())
+
+                statsStrip
+
+                logsCard
+                    .frame(maxHeight: .infinity)
             }
-            .buttonStyle(.plain)
+            .frame(height: anchoredPageHeight, alignment: .top)
 
-            Spacer()
-
-            HStack(spacing: 2) {
-                logFilterPill(title: lang.s("logs.key"), selected: logKeyOnly) {
-                    logKeyOnly = true
-                    reloadLogs()
-                }
-                logFilterPill(title: lang.s("logs.all"), selected: !logKeyOnly) {
-                    logKeyOnly = false
-                    reloadLogs()
-                }
-            }
-            .padding(2)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            logsFooterSection
         }
-        .padding(.horizontal, 3)
-        .padding(.top, 1)
+        .onAppear {
+            reloadLogs()
+        }
+        .onChange(of: controller.appLanguage) { _, _ in
+            reloadLogs()
+        }
     }
 
-    private func logFilterPill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 10.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? .primary : .secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
-                .background(
-                    Group {
-                        if selected {
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(colorScheme == .dark ? Color.white.opacity(0.18) : Color(nsColor: .controlBackgroundColor))
-                        }
-                    }
-                )
-        }
-        .buttonStyle(.plain)
-    }
-
-    var statsStrip: some View {
+    private var statsStrip: some View {
         let stats = controller.unlockStats
         return HStack(spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: "bolt.shield.fill")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(uiGreen)
-                Text(lang.f("logs.unlocks_1st_sudo", String(describing: stats.totalUnlocks), String(describing: stats.firstRoundHitRate), String(describing: stats.sudoUnlocks)))
+                    .foregroundStyle(OwlockTheme.uiGreen(colorScheme))
+                Text(lang.f(
+                    "logs.unlocks_1st_sudo",
+                    String(stats.totalUnlocks),
+                    String(stats.firstRoundHitRate),
+                    String(stats.sudoUnlocks)
+                ))
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -88,9 +77,6 @@ extension MenuBarView {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: controller.appLanguage) { _, _ in
-            reloadLogs()
-        }
         .background(Color.primary.opacity(0.045))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -100,18 +86,23 @@ extension MenuBarView {
         .help(lang.s("logs.all_stats_stored_locally_on"))
     }
 
-    var logsCard: some View {
+    private var logsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             if recentLogs.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.tertiary)
-                    Text(lang.s("logs.no_recent_events"))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                if hasLoadedLogs {
+                    VStack(spacing: 6) {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.tertiary)
+                        Text(lang.s("logs.no_recent_events"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 SlimScrollView(indicatorOffsetX: 6, trailingInset: 2) {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -150,14 +141,13 @@ extension MenuBarView {
         .cardStyle()
     }
 
-    var logsFooterSection: some View {
+    private var logsFooterSection: some View {
         HStack(spacing: 6) {
             FooterIconButton(
                 systemName: "chevron.left",
-                tooltip: lang.s("logs.back_2")
-            ) {
-                currentPage = .main
-            }
+                tooltip: lang.s("logs.back_2"),
+                action: onBack
+            )
 
             FooterIconButton(
                 systemName: "arrow.clockwise",
@@ -193,15 +183,16 @@ extension MenuBarView {
         .padding(.top, 2)
     }
 
-    func reloadLogs() {
+    private func reloadLogs() {
         recentLogs = controller.loadRecentLogs(keyOnly: logKeyOnly, limit: logKeyOnly ? 50 : 80)
+        hasLoadedLogs = true
     }
 
     private func logColor(for kind: MacAppController.LogEntry.Kind) -> Color {
         switch kind {
-        case .unlock: return uiGreen
-        case .lock: return uiOrange
-        case .sudo: return uiBlue
+        case .unlock: return OwlockTheme.uiGreen(colorScheme)
+        case .lock: return OwlockTheme.uiOrange(colorScheme)
+        case .sudo: return OwlockTheme.uiBlue(colorScheme)
         case .warn: return .red.opacity(0.85)
         case .info: return .secondary
         }

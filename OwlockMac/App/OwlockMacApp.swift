@@ -57,7 +57,13 @@ final class OwlockAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var lastResignCloseUptime: TimeInterval = 0
     private var cancellables: Set<AnyCancellable> = []
 
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
+        guard !Self.isRunningUnderXCTest else { return }
         // 单实例保护：若已有旧版/重复 Owlock 进程在运行，先结束旧进程并等待其退出，避免互相抢占蓝牙与 sudo 套接字
         if let bundleId = Bundle.main.bundleIdentifier {
             let myPID = ProcessInfo.processInfo.processIdentifier
@@ -81,11 +87,12 @@ final class OwlockAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard !Self.isRunningUnderXCTest else { return }
         // 若用户通过 .dmg 手动拖入 /Applications 首次打开（当前为临时 Ad-hoc 签名），
         // 在初始化蓝牙、辅助功能与钥匙串之前先完成本机 20 年证书自签名并秒级重启，使首次授权永久绑定固定证书
-        if MacUpdateManager.isInstalledInApplicationsFolder() && MacUpdateManager.isBundleAdHocSigned() {
+        if AppBundleInstaller.isInstalledInApplicationsFolder() && LocalCodeSigner.isBundleAdHocSigned() {
             Task { @MainActor in
-                let restarting = await MacUpdateManager.bootstrapSelfSignatureOnFirstLaunchIfNeeded()
+                let restarting = await AppBundleInstaller.bootstrapSelfSignatureOnFirstLaunchIfNeeded()
                 if !restarting {
                     self.startMainInterface()
                 }
@@ -129,7 +136,7 @@ final class OwlockAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         ])
 
         panel = OwlockFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 316, height: 520),
+            contentRect: NSRect(x: 0, y: 0, width: OwlockPanelMetrics.width, height: 520),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -179,8 +186,8 @@ final class OwlockAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         hostView.postsFrameChangedNotifications = true
 
         // 首次自签名转正自动重启后，主动弹出菜单栏主面板引导用户完成首次权限与设备绑定
-        if UserDefaults.standard.bool(forKey: MacUpdateManager.openPanelAfterBootstrapKey) {
-            UserDefaults.standard.removeObject(forKey: MacUpdateManager.openPanelAfterBootstrapKey)
+        if UserDefaults.standard.bool(forKey: OwlockDefaults.Key.openPanelAfterBootstrap) {
+            UserDefaults.standard.removeObject(forKey: OwlockDefaults.Key.openPanelAfterBootstrap)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 guard let self, !self.panel.isVisible else { return }
                 self.openPanel()
@@ -227,7 +234,7 @@ final class OwlockAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         guard let button = statusItem.button, let buttonWindow = button.window else { return }
         let buttonRectOnScreen = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let fittingSize = hostingController.view.fittingSize
-        let panelWidth = max(316, fittingSize.width)
+        let panelWidth = max(OwlockPanelMetrics.width, fittingSize.width)
         let panelHeight = max(200, fittingSize.height)
 
         var x = buttonRectOnScreen.midX - panelWidth / 2.0

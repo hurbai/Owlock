@@ -13,11 +13,25 @@ if [[ -f "$PLIST" ]]; then
   echo "✅ 已移除旧版后台定时任务 ($PLIST)"
 fi
 
-# 2. 清理缓存与日志目录
+# 2. 仅清理运行日志与临时 sudo Socket（保留 signer.keychain-db、.signer_kc_pass 与 /Applications/Owlock.app）
 SUPPORT_DIR="$HOME/Library/Application Support/Owlock"
-if [[ -d "$SUPPORT_DIR" ]]; then
-  rm -rf "$SUPPORT_DIR"
-  echo "✅ 已清理缓存与日志目录 ($SUPPORT_DIR)"
+LOG_REMOVED=0
+for LOG_FILE in "$SUPPORT_DIR/mac_events.log" "$SUPPORT_DIR/mac_events.jsonl"; do
+  if [[ -e "$LOG_FILE" ]]; then
+    rm -f "$LOG_FILE"
+    LOG_REMOVED=1
+  fi
+done
+if (( LOG_REMOVED )); then
+  echo "✅ 已清理运行日志 ($SUPPORT_DIR/mac_events.{log,jsonl}，已保留本机签名钥匙串)"
+else
+  echo "ℹ️  未检测到可清理的运行日志（本机签名钥匙串已保留）"
+fi
+
+SUDO_SOCK="/tmp/owlock_sudo_${UID_NUM}.sock"
+if [[ -e "$SUDO_SOCK" || -S "$SUDO_SOCK" ]]; then
+  rm -f "$SUDO_SOCK"
+  echo "✅ 已移除临时 sudo Socket ($SUDO_SOCK)"
 fi
 
 # 3. 卸载终端 sudo PAM 模块（若已安装）

@@ -34,7 +34,7 @@ private enum ScreenSaverSharedState {
     }
 }
 
-/// 仅在锁屏 / 屏保期间运行的 3ms 高精度物理 Enter 键锁存器：
+/// 仅在锁屏 / 屏保期间运行的 2ms 高精度物理 Enter 键锁存器：
 /// 解决后台菜单栏应用进入 App Nap 后 RunLoop Timer 被合并（200~500ms 才触发一次），导致短促敲击 Enter（50~80ms）抬手后漏检的问题
 private enum EnterKeyLatch {
     private static let lock = NSLock()
@@ -252,7 +252,7 @@ final class MacScreenMonitor {
 
     @objc private func handleScreenSaverWillStop() {
         ScreenSaverSharedState.markWillStop()
-        // macOS 27 上屏保退回锁屏密码框时未必立即发 didstop，1.0s 后自动清除屏保活跃标记并同步回收高频监听，避免后续普通锁屏按键仍按屏保等待或在解锁桌面泄漏 3ms 采样器
+        // macOS 27 上屏保退回锁屏密码框时未必立即发 didstop，1.0s 后自动清除屏保活跃标记并同步回收高频监听，避免后续普通锁屏按键仍按屏保等待或在解锁桌面泄漏 2ms 采样器
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self else { return }
             if ScreenSaverSharedState.currentWillStopAt() != nil {
@@ -322,7 +322,7 @@ final class MacScreenMonitor {
         onLockStateChanged?(locked)
     }
 
-    /// 仅在锁屏/屏保期间禁用 App Nap 定时器合并、切换 0.02s 高响应轮询并开启 3ms Enter 键采样；解锁回桌面立即降频至 0.40s 并关闭采样
+    /// 仅在锁屏/屏保期间禁用 App Nap 定时器合并、切换 0.02s 高响应轮询并开启 2ms Enter 键采样；解锁回桌面立即降频至 0.40s 并关闭采样
     private func syncHighPrecisionLockMonitoring() {
         let shouldMonitorFast = isScreenLocked || isScreenSaverActive
         if shouldMonitorFast {
@@ -365,7 +365,7 @@ final class MacScreenMonitor {
         pollTimer?.invalidate()
         currentPollInterval = interval
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.pollTick()
             }
         }
@@ -512,7 +512,7 @@ final class MacScreenMonitor {
         return false
     }
 
-    static func queryCurrentLockState() -> Bool {
+    nonisolated static func queryCurrentLockState() -> Bool {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else {
             return false
         }

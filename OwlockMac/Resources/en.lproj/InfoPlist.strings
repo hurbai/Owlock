@@ -1,0 +1,4 @@
+/* Owlock InfoPlist Localization (en) */
+
+"NSBluetoothAlwaysUsageDescription" = "Owlock needs Bluetooth permission to sense your iPhone or Apple Watch for proximity auto-unlock and auto-lock on leave.";
+"NSLocalNetworkUsageDescription" = "Owlock uses local network Bonjour to detect whether other Macs on the same network have bound the same Bluetooth device, and to share real-time signal strength over your LAN when you enable \"LAN Signal Sharing\" (no passwords are ever transmitted).";

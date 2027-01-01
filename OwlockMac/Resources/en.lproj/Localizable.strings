@@ -96,7 +96,7 @@
 "main.5s" = "5s";
 "main.accessibility_required" = "Accessibility Required";
 "main.add_backup_key_up_to" = "Add Backup Key (up to %1$@)";
-"main.also_enable_same_desk_signal" = "Also enable \"LAN Signal Sharing\" on %1$@ to collaborate";
+"main.also_enable_same_desk_signal" = "Also enable \"LAN Signal Sharing\" on %1$@ to share \"%2$@\"";
 "main.another_mac_is_connected" = "Another Mac Is Connected";
 "main.auto_lock_on_leave" = "Auto-Lock on Leave";
 "main.auto_unlock_mac" = "Auto-Unlock Mac";
@@ -226,9 +226,9 @@
 "settings.retry" = "Retry";
 "settings.run_pam_install_script_once" = "Run PAM install script once";
 "settings.same_desk_signal_sharing" = "LAN Signal Sharing";
-"settings.security_and_multi_mac" = "Security & Multi-Mac";
 "settings.save" = "Save";
 "settings.saved" = "Saved";
+"settings.security_and_multi_mac" = "Security & Multi-Mac";
 "settings.shortcuts_automation" = "Shortcuts Automation";
 "settings.skip_lock_for_video_calls" = "Skip Lock for Video/Calls";
 "settings.skip_lock_on_audio_output" = "Skip Lock on Audio Output";
@@ -267,6 +267,7 @@
 "status.locked_touch_key_mouse_after" = "Locked · Touch key/mouse after %1$@s to test";
 "status.logs_cleared" = "Logs cleared";
 "status.monitoring" = "Monitoring %1$@";
+"status.monitoring_multi_keys" = "Monitoring %1$@ (%2$@ keys)";
 "status.nearby" = "%1$@ nearby";
 "status.password_removed_from_keychain" = "Password removed from Keychain";
 "status.password_saved_to_keychain" = "Password saved to Keychain";
@@ -283,6 +284,7 @@
 "status.select_a_nearby_bluetooth_device" = "Select a nearby Bluetooth device";
 "status.unlock_failed_check_password_or" = "Unlock failed: check password or permission";
 "status.unlock_failed_no_saved_login" = "Unlock failed: no saved login password";
+"status.waiting" = "Waiting";
 "status.wake_detected_but_no_password" = "Wake detected, but no password saved";
 
 /* MARK: - ui */
@@ -302,4 +304,3 @@
 "update.package_sha_256_checksum_mismatch" = "Package SHA-256 checksum mismatch";
 "update.skip_for_now" = "Skip for Now";
 "update.update_check_failed_http" = "Update check failed (HTTP %1$@)";
-"status.waiting" = "Waiting";

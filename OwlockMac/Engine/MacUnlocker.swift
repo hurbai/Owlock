@@ -6,26 +6,6 @@ import Carbon
 import IOKit
 import IOKit.pwr_mgt
 
-/// Feature 13: 离开动作三选一
-enum LeaveAction: String, CaseIterable, Identifiable, Sendable {
-    case lockOnly = "lockOnly"
-    case lockAndSleepDisplay = "lockAndSleepDisplay"
-    case startScreenSaver = "startScreenSaver"
-
-    var id: String { rawValue }
-
-    func optionTitle(in lang: AppLanguage) -> String {
-        switch self {
-        case .lockOnly:
-            return lang.s("perm.lock_screen_only")
-        case .lockAndSleepDisplay:
-            return lang.s("perm.lock_sleep_display")
-        case .startScreenSaver:
-            return lang.s("perm.start_screen_saver")
-        }
-    }
-}
-
 enum MacUnlocker {
     static let passwordKeychainAccount = "mac_login_password"
 
@@ -48,10 +28,9 @@ enum MacUnlocker {
         return AXIsProcessTrustedWithOptions(options)
     }
 
+    @MainActor
     static func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        MacPermissionNotifier.openSystemSettings(for: .accessibility)
     }
 
     private typealias UnlockCompletion = @Sendable (_ unlocked: Bool, _ attempt: Int) -> Void
@@ -72,8 +51,8 @@ enum MacUnlocker {
     }
 
     /// 双引擎解锁：
-    /// - 第 1 轮（主攻 · 方案 A）：AXSecureTextField 焦点探测 + 单事件整串原子注入（不丢首字、不逐字蹦点）
-    /// - 第 2 轮（兜底 · 稳态方案）：若首轮未解开，自动退回逐字符稳态输入兜底
+    /// - 第 1 轮（主攻 · 方案 A）：AXSecureTextField 焦点探测 + 帧同步自适应极速输入（不丢首字、低刷屏防吞字）
+    /// - 第 2 轮（兜底 · 稳态方案）：若首轮未解开，自动跨过 PAM 冷却窗口并清框重输兜底
     static func wakeAndUnlock(
         fromScreenSaver: Bool = false,
         usedKeyboardToWake: Bool = true,
@@ -92,7 +71,8 @@ enum MacUnlocker {
         }
         inFlightLock.unlock()
 
-        guard let password = KeychainHelper.loadString(account: passwordKeychainAccount), !password.isEmpty else {
+        // 仅同步检查钥匙串条目是否存在（不解密 kSecReturnData，保留 Bool 返回语义且绝不在主线程阻塞钥匙串读取）
+        guard hasSavedPassword() else {
             completion?(false, 0)
             return false
         }
@@ -111,11 +91,17 @@ enum MacUnlocker {
         }
         inFlightLock.unlock()
 
-        let displayAsleep = anyOnlineDisplayAsleep()
-        declareUserActivity()
         let initialWakeRef = wakeInputAt ?? Date()
 
         DispatchQueue.global(qos: .userInteractive).async {
+            // 将 KeychainHelper.loadString 移至高优先级后台队列执行，避免锁屏时阻塞 @MainActor
+            guard let password = KeychainHelper.loadString(account: passwordKeychainAccount), !password.isEmpty else {
+                finishUnlockAttempt(unlocked: false, attempt: 0)
+                return
+            }
+
+            let displayAsleep = anyOnlineDisplayAsleep()
+            declareUserActivity()
             var referenceStart = initialWakeRef
 
             // 若为“走近自动亮屏解锁”（用户未碰键鼠），主动发送无害唤醒脉冲以打断屏保并唤出/聚焦系统密码框
@@ -484,20 +470,27 @@ enum MacUnlocker {
         return true
     }
 
+    /// 安全地将 CoreFoundation 返回值转为 `AXUIElement`（先校验 `CFGetTypeID`，避免异常类型导致强转崩溃）
+    private static func asAXUIElement(_ ref: CFTypeRef?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return (ref as! AXUIElement)
+    }
+
     /// 探测锁屏密码框所在容器内是否正在显示 PAM 认证进度菊花（AXProgressIndicator）
     private static func isAXLockScreenSpinnerVisible() -> Bool {
         let systemWide = AXUIElementCreateSystemWide()
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let focused = focusedRef else {
+              var root = asAXUIElement(focusedRef) else {
             return false
         }
-        var root = focused as! AXUIElement
         for _ in 0..<3 {
             var parentRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(root, kAXParentAttribute as CFString, &parentRef) == .success,
-               let parent = parentRef {
-                root = parent as! AXUIElement
+               let parent = asAXUIElement(parentRef) {
+                root = parent
             } else {
                 break
             }
@@ -514,9 +507,11 @@ enum MacUnlocker {
             }
             var childrenRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-               let children = childrenRef as? [AXUIElement] {
-                for child in children where containsSpinner(child, depth: depth + 1) {
-                    return true
+               let children = childrenRef as? [AnyObject] {
+                for childRef in children {
+                    if let child = asAXUIElement(childRef), containsSpinner(child, depth: depth + 1) {
+                        return true
+                    }
                 }
             }
             return false
@@ -529,10 +524,9 @@ enum MacUnlocker {
         let systemWide = AXUIElementCreateSystemWide()
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let focused = focusedRef else {
+              let element = asAXUIElement(focusedRef) else {
             return nil
         }
-        let element = focused as! AXUIElement
         var subroleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
               let subrole = subroleRef as? String,
@@ -552,10 +546,9 @@ enum MacUnlocker {
         let systemWide = AXUIElementCreateSystemWide()
         var focusedRef: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef)
-        guard err == .success, let focused = focusedRef else {
+        guard err == .success, let element = asAXUIElement(focusedRef) else {
             return false
         }
-        let element = focused as! AXUIElement
         var subroleRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
            let subrole = subroleRef as? String,
@@ -591,10 +584,7 @@ enum MacUnlocker {
     }
 
     private static func isScreenStillLocked() -> Bool {
-        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else {
-            return false
-        }
-        return (dict["CGSSessionScreenIsLocked"] as? Bool) ?? false
+        MacScreenMonitor.queryCurrentLockState()
     }
 
     /// Feature 13: 执行用户选择的离开动作（仅锁屏 / 锁屏并立刻熄屏 / 启动屏保）
@@ -632,6 +622,9 @@ enum MacUnlocker {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
         task.arguments = ["displaysleepnow"]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
         try? task.run()
     }
 
@@ -650,18 +643,17 @@ enum MacUnlocker {
         }
     }
 
+    /// 在后台线程执行 `/usr/bin/open -a ScreenSaverEngine`，避免在主线程或 `NSWorkspace.openApplication` 回调内阻塞 `waitUntilExit()`。
     private static func fallbackLaunchScreenSaverOrLock() {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        task.arguments = ["-a", "ScreenSaverEngine"]
-        do {
-            try task.run()
-            task.waitUntilExit()
-            if task.terminationStatus != 0 {
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let status = try SubprocessRunner.runQuiet("/usr/bin/open", arguments: ["-a", "ScreenSaverEngine"])
+                if status != 0 {
+                    lockScreenNow()
+                }
+            } catch {
                 lockScreenNow()
             }
-        } catch {
-            lockScreenNow()
         }
     }
 

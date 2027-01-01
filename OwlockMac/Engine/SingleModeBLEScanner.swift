@@ -2,16 +2,6 @@ import Foundation
 import CoreBluetooth
 import IOBluetooth
 
-struct SingleModeDevice: Identifiable, Equatable, Codable {
-    let id: UUID
-    var name: String
-    var rssi: Int
-    var isAppleDevice: Bool
-    var isComputer: Bool? = nil
-    /// 通过标准 BLE GATT 设备信息服务 (0x180A / 0x2A24) 读取到的硬件型号（如 "MacBookPro15,2"、"Watch5,2"、"iPhone16,1"）
-    var hardwareModel: String? = nil
-}
-
 /// BLE 扫描与多钥匙主动测距器（支持多设备同时建连 readRSSI，失败自动回退被动扫描）
 @MainActor
 final class SingleModeBLEScanner: NSObject {
@@ -284,7 +274,7 @@ final class SingleModeBLEScanner: NSObject {
     private func scheduleConnectTimeout(id: UUID, timeout: TimeInterval = 5.0) {
         connectTimeoutTimers[id]?.invalidate()
         connectTimeoutTimers[id] = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self,
                       self.isActive,
                       self.targetDeviceIds.contains(id),
@@ -460,7 +450,7 @@ final class SingleModeBLEScanner: NSObject {
     /// 延迟指定秒数后补读一次 RSSI（用于走近趋势快测或首次达标后的快速确认）
     func readRSSISoon(after delay: TimeInterval, for id: UUID? = nil) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.readRSSINow(for: id)
             }
         }
@@ -476,7 +466,7 @@ final class SingleModeBLEScanner: NSObject {
         }
         rssiPollTimer?.invalidate()
         rssiPollTimer = Timer.scheduledTimer(withTimeInterval: rssiPollInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.isActive else { return }
                 var anyDisconnected = false
                 for id in self.targetDeviceIds {
@@ -497,7 +487,7 @@ final class SingleModeBLEScanner: NSObject {
     private func scheduleReconnect(id: UUID, delay: TimeInterval = 2.0) {
         reconnectTimers[id]?.invalidate()
         reconnectTimers[id] = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.isActive, self.targetDeviceIds.contains(id) else { return }
                 self.reconnectTimers.removeValue(forKey: id)
                 self.connectToTargetIfPossible(id: id)
@@ -508,7 +498,7 @@ final class SingleModeBLEScanner: NSObject {
     private func startPruneTimer() {
         pruneTimer?.invalidate()
         pruneTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.isActive, (self.targetDeviceIds.isEmpty || self.isDiscoveringNewDevices) else { return }
                 self.emitSortedDevices(force: true)
             }
@@ -534,7 +524,7 @@ final class SingleModeBLEScanner: NSObject {
 
         probeTimeoutTimers[id]?.invalidate()
         probeTimeoutTimers[id] = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.finishModelProbe(id: id)
             }
         }
@@ -579,24 +569,26 @@ final class SingleModeBLEScanner: NSObject {
         let list = discoveredMap.values
             .map { entry -> (device: SingleModeDevice, isPhoneOrWatch: Bool) in
                 var dev = entry.device
-                let lowerName = dev.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 let model = probedModels[dev.id] ?? dev.hardwareModel
                 dev.hardwareModel = model
 
                 var isPhoneOrWatch = entry.isPhoneOrWatch
-                if let lowerModel = model?.lowercased() {
-                    if lowerModel.hasPrefix("mac") {
+                if let modelCategory = DeviceClassifier.classifyHardwareModel(model) {
+                    switch modelCategory {
+                    case .macComputer:
                         dev.isComputer = true
                         isPhoneOrWatch = false
-                    } else if lowerModel.hasPrefix("ipad") {
-                        isPhoneOrWatch = false
-                    } else if lowerModel.hasPrefix("iphone") || lowerModel.hasPrefix("watch") {
+                    case .phoneOrWatch:
                         dev.isComputer = false
                         isPhoneOrWatch = true
+                    case .otherNonPhoneOrWatch:
+                        isPhoneOrWatch = false
                     }
                 }
-                if excludedComputers.contains(lowerName) {
+                if DeviceClassifier.isKnownComputerHost(name: dev.name, knownHostNames: excludedComputers) {
                     dev.isComputer = true
+                    isPhoneOrWatch = false
+                } else if DeviceClassifier.isExcludedByName(dev.name) {
                     isPhoneOrWatch = false
                 }
                 return (dev, isPhoneOrWatch)
@@ -607,62 +599,11 @@ final class SingleModeBLEScanner: NSObject {
             .sorted { $0.rssi > $1.rssi }
         onDevicesUpdated?(Array(list.prefix(6)))
     }
-
-    /// 优先按 BLE 协议特征（Apple Continuity 类型、HID 服务 UUID）再辅以名称识别手机与手表/手环，
-    /// 即便用户把 iPhone 改名为 "Apple Tag" 等自定义名称，只要广播含 Apple Nearby Info (0x10) 仍能正常显示
-    private nonisolated static func isPhoneOrWatchCandidate(
-        name: String,
-        isApple: Bool,
-        appleType: UInt8?,
-        serviceUUIDs: [CBUUID]
-    ) -> Bool {
-        // 1. 协议层硬排除：HID 键鼠/手柄 (0x1812)、AirPods/Beats 配对广播 (0x07)、AirPlay/HomePod (0x09)、FindMy (0x12)
-        if serviceUUIDs.contains(where: { $0.uuidString.uppercased() == "1812" }) {
-            return false
-        }
-        if isApple, let t = appleType, (t == 0x07 || t == 0x09 || t == 0x05 || t == 0x06 || t == 0x12) {
-            return false
-        }
-
-        // 2. 明确的非手机/手表外设名称排除（不排除 "tag"，避免误伤改名手机）
-        let lower = name.lowercased()
-        let excludedKeywords = [
-            "macbook", "imac", "mac mini", "mac studio", "mac pro", "ipad",
-            "airpods", "homepod", "apple tv", "magic keyboard", "magic mouse", "magic trackpad",
-            "mx master", "mx keys", "keychron", "hhkb", "filco", "logitech", "logi ", "razer",
-            "sony wh", "sony wf", "bose ", "soundlink", "jbl ", "marshall", "freebuds",
-            "earbuds", "headphone", "speaker", "keyboard", "mouse", "trackpad", "pencil",
-            "键盘", "鼠标", "触控板", "耳机", "音箱", "电视"
-        ]
-        if excludedKeywords.contains(where: { lower.contains($0) }) {
-            return false
-        }
-
-        // 3. 协议层放行：Apple Nearby Info (0x10) / Handoff (0x0C) / Nearby Action (0x0F)
-        //    （已排除 Mac/iPad/AirPods，基本就是 iPhone / Apple Watch，不受自定义改名影响）
-        if isApple, let t = appleType, (t == 0x10 || t == 0x0C || t == 0x0F) {
-            return true
-        }
-
-        // 4. 名称关键词匹配：iPhone / Apple Watch / 主流安卓手机 / 智能手表与手环
-        let includedKeywords = [
-            "iphone", "watch", "手表", "手环", "band", "phone", "手机",
-            "galaxy", "pixel", "xiaomi", "redmi", "huawei", "honor",
-            "oppo", "vivo", "oneplus", "realme", "iqoo", "meizu", "nothing",
-            "xperia", "garmin", "amazfit", "coros", "fitbit", "suunto"
-        ]
-        if includedKeywords.contains(where: { lower.contains($0) }) {
-            return true
-        }
-
-        return false
-    }
 }
 
 extension SingleModeBLEScanner: CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        MainActor.assumeIsolated {
             if central.state == .poweredOn && self.isActive {
                 if self.targetDeviceIds.isEmpty || self.isDiscoveringNewDevices {
                     self.beginScan()
@@ -680,8 +621,8 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let id = peripheral.identifier
-        Task { @MainActor [weak self] in
-            guard let self, self.isActive else {
+        MainActor.assumeIsolated {
+            guard self.isActive else {
                 central.cancelPeripheralConnection(peripheral)
                 return
             }
@@ -710,8 +651,8 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         let id = peripheral.identifier
-        Task { @MainActor [weak self] in
-            guard let self, self.isActive else { return }
+        MainActor.assumeIsolated {
+            guard self.isActive else { return }
             if !self.targetDeviceIds.contains(id) {
                 self.finishModelProbe(id: id)
                 return
@@ -742,8 +683,8 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
         let id = peripheral.identifier
         let nsError = error as NSError?
         let isLinkTimeout = (nsError?.domain == CBErrorDomain && nsError?.code == CBError.connectionTimeout.rawValue)
-        Task { @MainActor [weak self] in
-            guard let self, self.isActive else { return }
+        MainActor.assumeIsolated {
+            guard self.isActive else { return }
             if !self.targetDeviceIds.contains(id) {
                 self.finishModelProbe(id: id)
                 return
@@ -795,17 +736,11 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
             return
         }
 
-        let serviceUUIDs = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
-        let candidate = Self.isPhoneOrWatchCandidate(
-            name: explicitName ?? "",
-            isApple: isApple,
-            appleType: appleType,
-            serviceUUIDs: serviceUUIDs
-        )
-
+        let serviceUUIDStrings = ((advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []).map { $0.uuidString }
         let id = peripheral.identifier
-        Task { @MainActor [weak self] in
-            guard let self, self.isActive else { return }
+
+        MainActor.assumeIsolated {
+            guard self.isActive else { return }
 
             if self.targetDeviceIds.contains(id) {
                 if self.lanYieldedTargetIds.contains(id) {
@@ -832,6 +767,15 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
 
             // 仅显示有明确/系统已解析名称的设备，过滤无名随机 MAC 辅助广播（避免同一台手机出现分身或误绑会轮换的临时地址）
             guard (self.targetDeviceIds.isEmpty || self.isDiscoveringNewDevices), let name = explicitName else { return }
+            let excludedComputers = self.excludedLanMacNames.union(self.cachedBluetoothComputerNames)
+            let candidate = DeviceClassifier.isPhoneOrWatchCandidate(
+                name: name,
+                modelIdentifier: self.probedModels[id],
+                isAppleDevice: isApple,
+                knownLanMacHostNames: excludedComputers,
+                appleContinuityType: appleType,
+                serviceUUIDs: serviceUUIDStrings
+            )
             self.peripheralCache[id] = peripheral
             let item = SingleModeDevice(id: id, name: name, rssi: rssiVal, isAppleDevice: isApple, hardwareModel: self.probedModels[id])
             let mergedCandidate = candidate || (self.discoveredMap[id]?.isPhoneOrWatch ?? false)
@@ -848,39 +792,38 @@ extension SingleModeBLEScanner: CBPeripheralDelegate {
         let rssiVal = RSSI.intValue
         guard rssiVal < 0 && rssiVal > -120 else { return }
         let id = peripheral.identifier
-        Task { @MainActor [weak self] in
-            guard let self, self.isActive, self.targetDeviceIds.contains(id) else { return }
+        MainActor.assumeIsolated {
+            guard self.isActive, self.targetDeviceIds.contains(id) else { return }
             self.onTargetSignal?(id, rssiVal)
         }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let id = peripheral.identifier
-        guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.deviceInfoServiceUUID }) else {
-            Task { @MainActor [weak self] in
-                self?.finishModelProbe(id: id)
+        MainActor.assumeIsolated {
+            guard error == nil, let service = peripheral.services?.first(where: { $0.uuid == Self.deviceInfoServiceUUID }) else {
+                self.finishModelProbe(id: id)
+                return
             }
-            return
+            peripheral.discoverCharacteristics([Self.modelNumberCharUUID], for: service)
         }
-        peripheral.discoverCharacteristics([Self.modelNumberCharUUID], for: service)
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         let id = peripheral.identifier
-        guard error == nil, let char = service.characteristics?.first(where: { $0.uuid == Self.modelNumberCharUUID }) else {
-            Task { @MainActor [weak self] in
-                self?.finishModelProbe(id: id)
+        MainActor.assumeIsolated {
+            guard error == nil, let char = service.characteristics?.first(where: { $0.uuid == Self.modelNumberCharUUID }) else {
+                self.finishModelProbe(id: id)
+                return
             }
-            return
+            peripheral.readValue(for: char)
         }
-        peripheral.readValue(for: char)
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         let id = peripheral.identifier
         let model = (error == nil) ? characteristic.value.flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        MainActor.assumeIsolated {
             if let model, !model.isEmpty {
                 self.probedModels[id] = model
             }

@@ -33,14 +33,27 @@ enum OwlockDefaults {
         static let leaveShortcut = "owlock_leave_shortcut"
         static let returnShortcut = "owlock_return_shortcut"
 
-        // 安全与多机协作
+        // 设备与蓝牙钥匙
+        static let singleDevice = "owlock_single_device"
+        static let singleDevices = "owlock_single_devices"
+        static let singleDeviceAliases = "owlock_single_device_aliases"
+
+        // 安全、钥匙串与多机协作
         static let sudoUnlockEnabled = "owlock_sudo_enabled"
         static let lanConflictDetectionEnabled = "owlock_lan_conflict_enabled"
         static let lanSignalRelayEnabled = "owlock_lan_relay_enabled"
+        static let lanInstanceId = "owlock_lan_instance_id"
+        static let keychainWarmedCDHash = "owlock_keychain_warmed_cdhash"
 
-        // 应用更新
+        // 通知与本地统计
+        static let notificationAuthRequested = "owlock_notification_auth_requested"
+        static let unlockStats = "owlock_unlock_stats"
+
+        // 应用更新与首次自签名引导
         static let autoCheckUpdates = "owlock_auto_check_updates"
         static let lastUpdateCheckTs = "owlock_last_update_check_ts"
+        static let openPanelAfterBootstrap = "owlock_open_panel_after_bootstrap"
+        static let bootstrapSignSkippedVersion = "owlock_bootstrap_sign_skipped_version"
     }
 
     // MARK: - 主界面 · 设备与解锁/锁屏

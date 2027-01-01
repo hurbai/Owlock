@@ -226,9 +226,9 @@
 "settings.retry" = "重试";
 "settings.run_pam_install_script_once" = "需运行一次 PAM 安装脚本";
 "settings.same_desk_signal_sharing" = "同局域网信号共享";
-"settings.security_and_multi_mac" = "安全与多机协作";
 "settings.save" = "保存";
 "settings.saved" = "已保存";
+"settings.security_and_multi_mac" = "安全与多机协作";
 "settings.shortcuts_automation" = "快捷指令联动";
 "settings.skip_lock_for_video_calls" = "视频/会议防误锁";
 "settings.skip_lock_on_audio_output" = "播放音频时防误锁";
@@ -267,6 +267,7 @@
 "status.locked_touch_key_mouse_after" = "已锁屏，%1$@ 秒后动键鼠即可测试自动解锁";
 "status.logs_cleared" = "运行日志已清空";
 "status.monitoring" = "正在监测 %1$@";
+"status.monitoring_multi_keys" = "正在监测 %1$@ 等 %2$@ 把钥匙";
 "status.nearby" = "%1$@ 在附近";
 "status.password_removed_from_keychain" = "已从钥匙串删除保存的开机密码";
 "status.password_saved_to_keychain" = "开机密码已加密保存至钥匙串";
@@ -283,6 +284,7 @@
 "status.select_a_nearby_bluetooth_device" = "请选择附近的蓝牙设备";
 "status.unlock_failed_check_password_or" = "未解开锁屏，请检查密码或权限";
 "status.unlock_failed_no_saved_login" = "解锁失败：未找到保存的开机密码";
+"status.waiting" = "等待中";
 "status.wake_detected_but_no_password" = "唤醒检测到，但未设置开机密码";
 
 /* MARK: - ui */
@@ -302,4 +304,3 @@
 "update.package_sha_256_checksum_mismatch" = "安装包 SHA-256 校验不匹配，已中止更新";
 "update.skip_for_now" = "暂不";
 "update.update_check_failed_http" = "检查更新失败（HTTP %1$@）";
-"status.waiting" = "等待中";

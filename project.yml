@@ -11,13 +11,14 @@ settings:
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
-    MARKETING_VERSION: "1.0.24"
-    CURRENT_PROJECT_VERSION: "25"
+    MARKETING_VERSION: "1.0.25"
+    CURRENT_PROJECT_VERSION: "26"
 
 targets:
   OwlockMac:
     type: application
     platform: macOS
+    productName: Owlock
     sources:
       - path: OwlockMac
         excludes:
@@ -35,4 +36,19 @@ targets:
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Owlock 需要蓝牙权限以感应您的 iPhone 或 Apple Watch 实现近场自动解锁与离开锁屏。"
         GENERATE_INFOPLIST_FILE: YES
     scheme:
-      testTargets: []
+      testTargets:
+        - OwlockMacTests
+
+  OwlockMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: OwlockMacTests
+    dependencies:
+      - target: OwlockMac
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.hurbai.owlock.mac.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Owlock.app/Contents/MacOS/Owlock"
+        BUNDLE_LOADER: "$(TEST_HOST)"
