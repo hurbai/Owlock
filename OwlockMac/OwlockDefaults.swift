@@ -68,7 +68,7 @@ enum OwlockDefaults {
     static let pauseMediaOnLeaveLock: Bool = false
     static let leaveAction: LeaveAction = .lockAndSleepDisplay
     static let quietHoursEnabled: Bool = false
-    static let quietStartHour: Int = 1
+    static let quietStartHour: Int = 23
     static let quietEndHour: Int = 8
     static let leaveShortcutName: String = ""
     static let returnShortcutName: String = ""
