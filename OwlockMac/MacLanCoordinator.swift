@@ -22,6 +22,7 @@ final class MacLanCoordinator {
         var boundKeys: Set<String>
         var connectedKeys: Set<String>
         var relayEnabled: Bool
+        var protocolVersion: Int
         var endpoint: NWEndpoint
 
         static func == (lhs: PeerInfo, rhs: PeerInfo) -> Bool {
@@ -30,6 +31,7 @@ final class MacLanCoordinator {
                 && lhs.boundKeys == rhs.boundKeys
                 && lhs.connectedKeys == rhs.connectedKeys
                 && lhs.relayEnabled == rhs.relayEnabled
+                && lhs.protocolVersion == rhs.protocolVersion
         }
     }
 
@@ -89,7 +91,7 @@ final class MacLanCoordinator {
     private var lastPeerHostNames: Set<String> = []
     private var lastConflicts: [ConflictNotice] = []
     private var loggedConflictSignatures: Set<String> = []
-    private var lastRelayConnectedLogAt: [String: Date] = [:]
+    private var loggedRelayConnectedPeers: Set<String> = []
 
     // 作为信号提供方（Server）：记录订阅本机信号的同桌对端
     private final class IncomingSubscriber {
@@ -119,6 +121,7 @@ final class MacLanCoordinator {
         var isReady = false
         let createdAt = Date()
         var lastDataReceivedAt = Date()
+        var pendingPingSentAt: Date? = nil
 
         init(peerId: String, peerHostName: String, endpoint: NWEndpoint, connection: NWConnection, keys: Set<String>) {
             self.peerId = peerId
@@ -169,11 +172,11 @@ final class MacLanCoordinator {
         self.relayEnabled = effectiveRelay
 
         if !discoveryEnabled {
-            stop()
+            stop(resetLogDedup: true)
             return
         }
         if !effectiveRelay {
-            tearDownAllRelayConnections()
+            tearDownAllRelayConnections(resetLogDedup: true)
         }
         syncServiceLifecycle()
         if changed {
@@ -245,7 +248,7 @@ final class MacLanCoordinator {
         }
     }
 
-    /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向同局域网共享对端请求立即回传最新缓存信号，若 TCP 未就绪/已僵死则立刻重建连接
+    /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向同局域网共享对端请求立即回传最新缓存信号，若 TCP 未就绪/心跳已超时则立刻重建连接
     func requestImmediateRefresh() {
         guard discoveryEnabled, relayEnabled else { return }
         let now = Date()
@@ -253,14 +256,17 @@ final class MacLanCoordinator {
         var needRecompute = false
 
         for (peerId, sub) in Array(outgoingSubscriptions) {
-            let peerHolding = peers[peerId]?.connectedKeys.isEmpty == false
-            if !sub.isReady || (peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 8.0) {
+            let pingTimedOut = sub.pendingPingSentAt.map { now.timeIntervalSince($0) >= 4.0 } ?? false
+            if !sub.isReady || pingTimedOut {
                 sub.connection.cancel()
                 outgoingSubscriptions.removeValue(forKey: peerId)
                 retryTimers[peerId]?.invalidate()
                 retryTimers.removeValue(forKey: peerId)
                 needRecompute = true
             } else {
+                if peers[peerId]?.protocolVersion ?? 1 >= 2, sub.pendingPingSentAt == nil {
+                    sub.pendingPingSentAt = now
+                }
                 sub.connection.send(content: pingData, completion: .idempotent)
             }
         }
@@ -278,21 +284,53 @@ final class MacLanCoordinator {
         }
     }
 
-    /// 定期巡检：自动清理卡在 `.preparing/.waiting` 超过 6 秒的连接、超过 10 秒无回包的半开僵死 TCP，以及漏连的对端
+    /// 定期巡检：清理卡在 `.preparing/.waiting` 超过 6 秒的连接；对已就绪连接先发轻量 `ping`/`pong` 心跳确认，仅在心跳真正超时后再重建，避免蓝牙短暂静默误杀正常 TCP
     func checkConnectionHealth(now: Date = Date()) {
         guard discoveryEnabled, relayEnabled else { return }
+        let pingData = Data("{\"type\":\"ping\"}\n".utf8)
         var needRecompute = false
 
         for (peerId, sub) in Array(outgoingSubscriptions) {
-            let peerHolding = peers[peerId]?.connectedKeys.isEmpty == false
-            let stuckUnready = !sub.isReady && now.timeIntervalSince(sub.createdAt) > 6.0
-            let zombieReady = sub.isReady && peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 10.0
-            if stuckUnready || zombieReady {
-                sub.connection.cancel()
-                outgoingSubscriptions.removeValue(forKey: peerId)
-                retryTimers[peerId]?.invalidate()
-                retryTimers.removeValue(forKey: peerId)
-                needRecompute = true
+            let peer = peers[peerId]
+            let peerHolding = peer?.connectedKeys.isEmpty == false
+            let supportsPong = (peer?.protocolVersion ?? 1) >= 2
+
+            if !sub.isReady {
+                if now.timeIntervalSince(sub.createdAt) > 6.0 {
+                    sub.connection.cancel()
+                    outgoingSubscriptions.removeValue(forKey: peerId)
+                    retryTimers[peerId]?.invalidate()
+                    retryTimers.removeValue(forKey: peerId)
+                    needRecompute = true
+                }
+                continue
+            }
+
+            if supportsPong {
+                if let pingSentAt = sub.pendingPingSentAt {
+                    if now.timeIntervalSince(pingSentAt) >= 5.0 {
+                        sub.connection.cancel()
+                        outgoingSubscriptions.removeValue(forKey: peerId)
+                        retryTimers[peerId]?.invalidate()
+                        retryTimers.removeValue(forKey: peerId)
+                        needRecompute = true
+                    }
+                } else {
+                    let probeAfter: TimeInterval = peerHolding ? 12.0 : 45.0
+                    if now.timeIntervalSince(sub.lastDataReceivedAt) >= probeAfter {
+                        sub.pendingPingSentAt = now
+                        sub.connection.send(content: pingData, completion: .idempotent)
+                    }
+                }
+            } else {
+                // 兼容旧版（v1，不回 pong）对端：留足高于 12 秒 activeFPs 窗口 + Bonjour 传播延迟的宽限，不误杀静默连接
+                if peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 20.0 {
+                    sub.connection.cancel()
+                    outgoingSubscriptions.removeValue(forKey: peerId)
+                    retryTimers[peerId]?.invalidate()
+                    retryTimers.removeValue(forKey: peerId)
+                    needRecompute = true
+                }
             }
         }
 
@@ -307,15 +345,17 @@ final class MacLanCoordinator {
         }
     }
 
-    func stop() {
-        tearDownAllRelayConnections()
+    func stop(resetLogDedup: Bool = true) {
+        tearDownAllRelayConnections(resetLogDedup: resetLogDedup)
         browser?.cancel()
         browser = nil
         listener?.cancel()
         listener = nil
         peers.removeAll()
-        loggedConflictSignatures.removeAll()
-        lastRelayConnectedLogAt.removeAll()
+        if resetLogDedup {
+            loggedConflictSignatures.removeAll()
+            loggedRelayConnectedPeers.removeAll()
+        }
         if !lastPeerHostNames.isEmpty {
             lastPeerHostNames = []
             onPeerHostNamesChanged?([])
@@ -332,7 +372,8 @@ final class MacLanCoordinator {
     private func syncServiceLifecycle() {
         guard discoveryEnabled, !localKeys.isEmpty else {
             if listener != nil || browser != nil {
-                stop()
+                // 仅因切换/重绑设备临时清空 localKeys 时，保留同会话日志去重记录，避免重选同一设备重复刷出冲突与建连日志
+                stop(resetLogDedup: !discoveryEnabled)
             }
             return
         }
@@ -351,7 +392,7 @@ final class MacLanCoordinator {
         let sig = "\(boundStr)|\(activeStr)|\(relayFlag)"
 
         var txt = NWTXTRecord()
-        txt["v"] = "1"
+        txt["v"] = "2"
         txt["id"] = instanceId
         txt["h"] = localHostName
         txt["k"] = boundStr
@@ -376,8 +417,8 @@ final class MacLanCoordinator {
     private static func makeKeepaliveTCPParameters() -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.enableKeepalive = true
-        tcp.keepaliveIdle = 10
-        tcp.keepaliveInterval = 3
+        tcp.keepaliveIdle = 15
+        tcp.keepaliveInterval = 5
         tcp.keepaliveCount = 3
         let params = NWParameters(tls: nil, tcp: tcp)
         params.includePeerToPeer = false
@@ -446,6 +487,7 @@ final class MacLanCoordinator {
             let bound = Self.parseCSVSet(txt["k"])
             let connected = Self.parseCSVSet(txt["c"])
             let peerRelay = (txt["r"] == "1")
+            let protoVer = txt["v"].flatMap { Int($0) } ?? 1
 
             nextPeers[peerId] = PeerInfo(
                 id: peerId,
@@ -453,6 +495,7 @@ final class MacLanCoordinator {
                 boundKeys: bound,
                 connectedKeys: connected,
                 relayEnabled: peerRelay,
+                protocolVersion: protoVer,
                 endpoint: result.endpoint
             )
         }
@@ -612,10 +655,17 @@ final class MacLanCoordinator {
                     return
                 }
                 pushCachedRSSI(to: sub)
+                sendPong(to: sub)
             } else if type == "ping" {
                 pushCachedRSSI(to: sub)
+                sendPong(to: sub)
             }
         }
+    }
+
+    private func sendPong(to sub: IncomingSubscriber) {
+        let payload = Data("{\"type\":\"pong\"}\n".utf8)
+        sub.connection.send(content: payload, completion: .idempotent)
     }
 
     private func pushCachedRSSI(to sub: IncomingSubscriber) {
@@ -686,11 +736,11 @@ final class MacLanCoordinator {
                 case .ready:
                     current.isReady = true
                     current.lastDataReceivedAt = Date()
+                    current.pendingPingSentAt = nil
                     self.sendSubscribePacket(to: current)
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
-                    let now = Date()
-                    if self.lastRelayConnectedLogAt[peerId].map({ now.timeIntervalSince($0) >= 300.0 }) ?? true {
-                        self.lastRelayConnectedLogAt[peerId] = now
+                    if !self.loggedRelayConnectedPeers.contains(peerId) {
+                        self.loggedRelayConnectedPeers.insert(peerId)
                         self.onDiagnosticEvent?("log.lan.relay_connected", [peerHostName], false)
                     }
                     self.recomputeConflictsAndRelay()
@@ -731,6 +781,7 @@ final class MacLanCoordinator {
                       ObjectIdentifier(current.connection) == connId else { return }
                 if let data, !data.isEmpty {
                     current.lastDataReceivedAt = Date()
+                    current.pendingPingSentAt = nil
                     current.buffer.append(data)
                     if current.buffer.count > 8192 {
                         current.connection.cancel()
@@ -753,8 +804,12 @@ final class MacLanCoordinator {
             sub.buffer.removeSubrange(...newlineIndex)
             guard !lineData.isEmpty,
                   let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
-                  let type = obj["type"] as? String,
-                  let fp = obj["fp"] as? String else { continue }
+                  let type = obj["type"] as? String else { continue }
+
+            if type == "pong" {
+                continue
+            }
+            guard let fp = obj["fp"] as? String else { continue }
 
             if type == "rssi", let rssi = obj["rssi"] as? Int, (-110...0).contains(rssi) {
                 onRelayedRSSI?(fp, rssi, sub.peerHostName, sub.peerId)
@@ -778,7 +833,7 @@ final class MacLanCoordinator {
         }
     }
 
-    private func tearDownAllRelayConnections() {
+    private func tearDownAllRelayConnections(resetLogDedup: Bool = true) {
         for timer in retryTimers.values {
             timer.invalidate()
         }
@@ -792,6 +847,9 @@ final class MacLanCoordinator {
         }
         incomingSubscribers.removeAll()
         lastRelaySendAt.removeAll()
+        if resetLogDedup {
+            loggedRelayConnectedPeers.removeAll()
+        }
     }
 
     // MARK: - Helpers

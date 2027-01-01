@@ -171,8 +171,8 @@ enum MacUnlocker {
                 gapUs: 14_700
             )
 
-            // 4. 首轮提交窗口（最多 0.65 秒，实测正确密码约 0.25~0.32s 即完成解锁）
-            if waitUntilUnlocked(maxWait: 0.65) {
+            // 4. 首轮提交窗口（基础 0.85s + 转菊花按需顺延 0.70s；解开即按 40ms 轮询立刻返回，不拖慢 M 芯片极速路径）
+            if waitUntilUnlocked(maxWait: 0.85, spinnerGrace: 0.70) {
                 if programmaticWake {
                     declareUserActivity()
                 }
@@ -182,10 +182,10 @@ enum MacUnlocker {
 
             // 5. 第 2 轮兜底：清框重输
             // 若来自屏保/物理键盘唤醒且首轮落空（常见于系统安全输入屏蔽物理 Enter 检测，触发 macOS 约 2.2s 空密码 PAM 冷却），
-            // 确保在第 2 轮开输前跨过 2.28s 冷却窗口（且等待进度菊花消失），彻底避免第 2 轮再次撞进 PAM 黑洞
+            // 确保在第 2 轮开输前跨过 2.35s 冷却窗口（且等待进度菊花消失），彻底避免第 2 轮再次撞进 PAM 黑洞
             if (fromScreenSaver || usedKeyboardToWake) && !programmaticWake {
-                let minRound2Start: TimeInterval = 2.28
-                let maxRound2Wait: TimeInterval = 2.65
+                let minRound2Start: TimeInterval = 2.35
+                let maxRound2Wait: TimeInterval = 2.85
                 while Date().timeIntervalSince(referenceStart) < maxRound2Wait {
                     if !isScreenStillLocked() {
                         finishUnlockAttempt(unlocked: true, attempt: 1)
@@ -201,17 +201,58 @@ enum MacUnlocker {
                     finishUnlockAttempt(unlocked: true, attempt: 1)
                     return
                 }
+            } else if isAXLockScreenSpinnerVisible() {
+                // 走近唤醒或鼠标唤醒若此时 PAM 仍在转菊花，先等菊花消散（最长 1.2s），避免在校验未完成时抢输清框
+                let spinnerWaitEnd = Date().addingTimeInterval(1.20)
+                while Date() < spinnerWaitEnd && isAXLockScreenSpinnerVisible() {
+                    if !isScreenStillLocked() {
+                        if programmaticWake {
+                            declareUserActivity()
+                        }
+                        finishUnlockAttempt(unlocked: true, attempt: 1)
+                        return
+                    }
+                    usleep(25_000)
+                }
+                if !isScreenStillLocked() {
+                    if programmaticWake {
+                        declareUserActivity()
+                    }
+                    finishUnlockAttempt(unlocked: true, attempt: 1)
+                    return
+                }
             }
+
             declareUserActivity()
             if programmaticWake {
                 postWakeNudge()
+                // 走近唤醒次轮兜底前主动确认密码框获焦或安全输入就绪（最长 0.60s），避免 Intel 刚醒未获焦就盲输
+                let focusStart = Date()
+                while Date().timeIntervalSince(focusStart) < 0.60 {
+                    if !isScreenStillLocked() {
+                        declareUserActivity()
+                        finishUnlockAttempt(unlocked: true, attempt: 1)
+                        return
+                    }
+                    let waited = Date().timeIntervalSince(focusStart)
+                    if isAXSecurePasswordFieldFocused() && waited >= 0.08 {
+                        break
+                    }
+                    if waited >= 0.25 && IsSecureEventInputEnabled() {
+                        break
+                    }
+                    usleep(20_000)
+                }
+                usleep(80_000)
+            } else {
+                usleep(100_000)
             }
-            usleep(100_000)
+
             let round2ExistingLen = focusedSecureFieldLength()
             let round2Backspaces = min(max(max(round2ExistingLen ?? 0, password.count) + 2, 8), 64)
             performFrameSyncedPasswordEntry(password, backspaces: round2Backspaces, holdUs: 5_000, gapUs: 18_000)
 
-            let unlocked = waitUntilUnlocked(maxWait: 0.85)
+            let unlocked = waitUntilUnlocked(maxWait: 1.20, spinnerGrace: 0.60)
             if unlocked && programmaticWake {
                 declareUserActivity()
             }
@@ -220,12 +261,28 @@ enum MacUnlocker {
         return true
     }
 
-    /// 轮询等待屏幕解锁（每 40ms 检查一次），解开即返回 true，超时仍锁屏则返回 false
-    private static func waitUntilUnlocked(maxWait: TimeInterval) -> Bool {
+    /// 轮询等待屏幕解锁（每 40ms 检查一次），解开即返回 true；
+    /// 若达上限时锁屏密码框旁仍在转 PAM 校验菊花，按需额外顺延 spinnerGrace 等其出结果，避免误判或打断即将成功的验证
+    private static func waitUntilUnlocked(maxWait: TimeInterval, spinnerGrace: TimeInterval = 0) -> Bool {
         let start = Date()
         while Date().timeIntervalSince(start) < maxWait {
             usleep(40_000)
             if !isScreenStillLocked() { return true }
+        }
+        if spinnerGrace > 0 && isAXLockScreenSpinnerVisible() {
+            let graceEnd = Date().addingTimeInterval(spinnerGrace)
+            while Date() < graceEnd {
+                usleep(40_000)
+                if !isScreenStillLocked() { return true }
+                if !isAXLockScreenSpinnerVisible() {
+                    let settleEnd = Date().addingTimeInterval(0.12)
+                    while Date() < settleEnd {
+                        usleep(30_000)
+                        if !isScreenStillLocked() { return true }
+                    }
+                    break
+                }
+            }
         }
         return !isScreenStillLocked()
     }
@@ -339,7 +396,7 @@ enum MacUnlocker {
         // 等到所有在线显示器 CGDisplayIsAsleep == 0，确认 AX 聚焦后留 0.18s（未见 AX 聚焦则留 0.30s）即可开输
         if displayAsleep {
             var displayAwokeAt: Date? = areAllOnlineDisplaysAwake() ? Date() : nil
-            var sentSecondWakeNudge = false
+            var assistNudgesSent = 0
             let maxDeepWakeWait: TimeInterval = 2.40
 
             while Date().timeIntervalSince(loopStart) < maxDeepWakeWait {
@@ -347,18 +404,22 @@ enum MacUnlocker {
                 if displayAwokeAt == nil {
                     if areAllOnlineDisplaysAwake() {
                         displayAwokeAt = now
-                    } else if programmaticWake && !sentSecondWakeNudge && now.timeIntervalSince(loopStart) >= 0.45 {
-                        // 某些外接 DP 显示器首次信号未能唤醒时，0.45s 补发一次唤醒脉冲
-                        sentSecondWakeNudge = true
-                        declareUserActivity()
-                        postWakeNudge()
+                    } else if programmaticWake {
+                        let elapsed = now.timeIntervalSince(loopStart)
+                        if (assistNudgesSent == 0 && elapsed >= 0.45)
+                            || (assistNudgesSent == 1 && elapsed >= 0.95) {
+                            // 刚锁屏熄屏过渡期或外接 DP 首次信号未唤醒时，分别在 0.45s / 0.95s 补发唤醒脉冲
+                            assistNudgesSent += 1
+                            declareUserActivity()
+                            postWakeNudge()
+                        }
                     }
                 }
 
                 if let awokeAt = displayAwokeAt {
                     let sinceAwoke = now.timeIntervalSince(awokeAt)
                     let axFocused = isAXSecurePasswordFieldFocused()
-                    if (axFocused && sinceAwoke >= 0.18) || (sinceAwoke >= 0.30 && IsSecureEventInputEnabled()) {
+                    if (axFocused && sinceAwoke >= 0.18) || (sinceAwoke >= 0.38 && IsSecureEventInputEnabled()) {
                         return
                     }
                 }

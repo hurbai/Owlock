@@ -280,6 +280,7 @@ final class MacAppController: NSObject, ObservableObject {
     private let singleScanner = SingleModeBLEScanner()
     private let lanCoordinator = MacLanCoordinator()
     private var lastLanRelayAcceptedAt: Date = .distantPast
+    private var lastLanHandoverTransitionAt: Date = .distantPast
     private var lastPublishedActiveLocalFPs: Set<String> = []
     /// 每把钥匙由局域网对端代持蓝牙连接的让渡截止时间（收到对端新鲜信号持续续期 5.5 秒，超时自动瞬间恢复本地 BLE 接管）
     private var lanYieldedUntil: [UUID: Date] = [:]
@@ -303,8 +304,10 @@ final class MacAppController: NSObject, ObservableObject {
         var linkLostAt: Date?
         /// 每把钥匙独立追踪「离开 → 走近」武装态（如手机 A 放桌上充电，手表 B 带走再回来可独立触发亮屏解锁）
         var isApproachArmed: Bool = false
-        /// 本轮锁屏期间是否已确认真正远离过（信号曾跌破 min(解锁,锁屏)-4 dB 或蓝牙断连/静默），用于实现同阈值/交叉阈值下无死循环的动态滞回
+        /// 本轮锁屏期间是否已确认真正远离过（信号持续跌破 min(解锁,锁屏)-6 dB 满 3 秒，或蓝牙断连/静默），用于实现同阈值/交叉阈值下无死循环的动态滞回
         var hasConfirmedDeepDeparture: Bool = false
+        var deepDepartureSince: Date? = nil
+        var veryDeepDepartureSince: Date? = nil
         var approachAwaySince: Date? = nil
         var consecutiveApproachHits: Int = 0
         /// 锁屏后本地信号持续极弱（<= min(锁屏线-6, -82)）的起始时刻，用于自动释放远距离弱连接方便跨房间另一台 Mac 秒连
@@ -318,6 +321,11 @@ final class MacAppController: NSObject, ObservableObject {
     private var singleKeyStates: [UUID: SingleKeySignalState] = [:]
     private var wasPhonePresentInCurrentSession: Bool = false
     private var lockedByAutoLeaveAt: Date? = nil
+    /// 追踪由「走近自动亮屏」解开的桌面期间是否发生过真实键鼠操作：
+    /// 若全程无人操作就再次锁屏/系统息屏，下一轮锁屏启用临界防循环抑制，避免手机停在临界距离时反复亮屏锁屏
+    private var lastApproachUnlockCompletedAt: Date? = nil
+    private var userInteractedSinceApproachUnlock: Bool = false
+    private var suppressBorderlineApproachInCurrentLock: Bool = false
     private var systemSleepAssertionID: IOPMAssertionID = 0
     let logQueue = DispatchQueue(label: "com.owlock.log", qos: .utility)
     private var lastEventMessage: (key: String, args: [String]) = ("status.waiting", [])
@@ -382,11 +390,11 @@ final class MacAppController: NSObject, ObservableObject {
         self.isEnabled = defaults.object(forKey: "owlock_enabled") as? Bool ?? true
         self.unlockOnApproach = defaults.object(forKey: "owlock_unlock_on_approach") as? Bool ?? true
         self.unlockOnInput = defaults.object(forKey: "owlock_unlock_on_input") as? Bool ?? true
-        self.rssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_rssi_threshold") as? Double ?? -68).rounded()))
+        self.rssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_rssi_threshold") as? Double ?? -64).rounded()))
         self.cooldownSeconds = defaults.object(forKey: "owlock_cooldown") as? Double ?? 5
         self.strictManualLock = defaults.object(forKey: "owlock_strict_manual_lock") as? Bool ?? false
         self.autoLockOnLeave = defaults.object(forKey: "owlock_auto_lock") as? Bool ?? true
-        self.lockRssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_lock_rssi") as? Double ?? -72).rounded()))
+        self.lockRssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_lock_rssi") as? Double ?? -74).rounded()))
         let savedAutoLockDelay = defaults.object(forKey: "owlock_auto_lock_delay") as? Double ?? 5.0
         self.autoLockDelaySeconds = (savedAutoLockDelay == 6.0) ? 5.0 : savedAutoLockDelay
         self.preventLockOnDisplayAssertion = defaults.object(forKey: "owlock_prevent_lock_display_assertion") as? Bool ?? false
@@ -429,9 +437,19 @@ final class MacAppController: NSObject, ObservableObject {
         }
         singleScanner.onLinkLost = { [weak self] id in
             guard let self else { return }
+            let now = Date()
+            // 若该钥匙当前正由局域网对端代持蓝牙，本机刻意让渡后的断链不算真正失联，绝不误触发 5 秒断链锁屏
+            if let yieldUntil = self.lanYieldedUntil[id], yieldUntil > now {
+                return
+            }
             var state = self.singleKeyStates[id] ?? SingleKeySignalState()
-            state.linkLostAt = Date()
+            state.linkLostAt = now
             self.singleKeyStates[id] = state
+            // 若开启了同局域网共享，本地链路刚断开瞬间立刻向对端请求新鲜信号，无缝接力防交接期误锁
+            if self.lanConflictDetectionEnabled && self.lanSignalRelayEnabled {
+                self.lastLanHandoverTransitionAt = now
+                self.lanCoordinator.requestImmediateRefresh()
+            }
         }
 
         screenMonitor.cooldownSeconds = cooldownSeconds
@@ -467,6 +485,21 @@ final class MacAppController: NSObject, ObservableObject {
                 // 仅当由“离开自动锁屏”触发（15 秒内有效）、锁屏时蓝牙未见设备、或当前距离已在远端时立即进入“待走近唤醒”状态；
                 // 若设备就放在桌边时手动锁屏或闲置进屏保，保持未武装，绝不原地自动亮屏反复解开
                 let now = Date()
+                var wasUnattendedApproachSession = false
+                if let unlockAt = self.lastApproachUnlockCompletedAt {
+                    let elapsed = now.timeIntervalSince(unlockAt)
+                    if !self.userInteractedSinceApproachUnlock {
+                        if elapsed >= 2.5 && self.screenMonitor.currentHardwareIdleSeconds < elapsed - 2.0 {
+                            self.userInteractedSinceApproachUnlock = true
+                        } else {
+                            wasUnattendedApproachSession = true
+                        }
+                    }
+                }
+                self.lastApproachUnlockCompletedAt = nil
+                self.userInteractedSinceApproachUnlock = false
+                self.suppressBorderlineApproachInCurrentLock = wasUnattendedApproachSession
+
                 let wasAutoLeave = self.lockedByAutoLeaveAt.map { now.timeIntervalSince($0) <= 15.0 } ?? false
                 var anyArmed = false
                 for dev in self.singleModeDevices {
@@ -475,7 +508,9 @@ final class MacAppController: NSObject, ObservableObject {
                     let keyFar = state.filteredRSSI.map { Double($0) <= self.effectiveApproachAwayThreshold } ?? false
                     let keyDeepFar = state.filteredRSSI.map { Double($0) <= self.deepDepartureThreshold } ?? false
                     state.isApproachArmed = wasAutoLeave || keyAbsent || keyFar
-                    state.hasConfirmedDeepDeparture = keyAbsent || keyDeepFar
+                    state.hasConfirmedDeepDeparture = !wasUnattendedApproachSession && (keyAbsent || keyDeepFar)
+                    state.deepDepartureSince = nil
+                    state.veryDeepDepartureSince = nil
                     state.approachAwaySince = nil
                     state.consecutiveApproachHits = 0
                     state.linkLostAt = nil
@@ -485,14 +520,21 @@ final class MacAppController: NSObject, ObservableObject {
                     if state.isApproachArmed { anyArmed = true }
                 }
                 self.lockedByAutoLeaveAt = nil
-                if anyArmed && self.isApproachUnlockActive {
-                    self.logEvent(key: "log.approach.ready_after_lock", category: .info)
+                if self.isApproachUnlockActive {
+                    if wasUnattendedApproachSession {
+                        self.logEvent(key: "log.approach.unattended_suppressed", category: .info)
+                    } else if anyArmed {
+                        self.logEvent(key: "log.approach.ready_after_lock", category: .info)
+                    }
                 }
             } else {
                 self.lockedByAutoLeaveAt = nil
+                self.suppressBorderlineApproachInCurrentLock = false
                 for key in self.singleKeyStates.keys {
                     self.singleKeyStates[key]?.isApproachArmed = false
                     self.singleKeyStates[key]?.hasConfirmedDeepDeparture = false
+                    self.singleKeyStates[key]?.deepDepartureSince = nil
+                    self.singleKeyStates[key]?.veryDeepDepartureSince = nil
                     self.singleKeyStates[key]?.approachAwaySince = nil
                     self.singleKeyStates[key]?.consecutiveApproachHits = 0
                     self.singleKeyStates[key]?.farWeakWhileLockedSince = nil
@@ -951,6 +993,18 @@ final class MacAppController: NSObject, ObservableObject {
         logEvent(key: "log.lan.relay_enabled", category: .info)
     }
 
+    /// 一键拉开解锁与锁屏阈值至安全间隔（8 dB），优先向下调远锁屏线，撞底时再上调解锁线
+    func applyRecommendedThresholdGap() {
+        let minSafeGap = 8.0
+        let targetLock = (rssiThreshold - minSafeGap).rounded()
+        if targetLock >= -87.0 {
+            lockRssiThreshold = targetLock
+        } else {
+            lockRssiThreshold = -87.0
+            rssiThreshold = min(-48.0, (-87.0 + minSafeGap).rounded())
+        }
+    }
+
     private func syncLanCoordinatorKeys(now: Date = Date()) {
         var descriptors: [MacLanCoordinator.LocalKeyDescriptor] = []
         var activeFPs: Set<String> = []
@@ -1011,6 +1065,7 @@ final class MacAppController: NSObject, ObservableObject {
             // 改为立即解除蓝牙让渡并唤醒本机真实 BLE 接管；若手机确已离桌，本机常规静默超时会自然锁屏。
         }
         if !resumedIds.isEmpty {
+            lastLanHandoverTransitionAt = now
             refreshLanYieldedTargets(now: now)
             for id in resumedIds {
                 singleScanner.recoverTarget(id: id, forceReconnect: true)
@@ -1025,6 +1080,7 @@ final class MacAppController: NSObject, ObservableObject {
     private func handleLanPeerYieldedBLE(fingerprint: String, peerHostName: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
         let now = Date()
+        lastLanHandoverTransitionAt = now
         var resumedIds: [UUID] = []
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
@@ -1192,6 +1248,9 @@ final class MacAppController: NSObject, ObservableObject {
                     state.smoother.reset()
                     state.filteredRSSI = nil
                     state.hasConfirmedDeepDeparture = true
+                    state.deepDepartureSince = nil
+                    state.veryDeepDepartureSince = nil
+                    suppressBorderlineApproachInCurrentLock = false
                     if !state.isApproachArmed {
                         state.isApproachArmed = true
                         state.approachAwaySince = nil
@@ -1210,10 +1269,24 @@ final class MacAppController: NSObject, ObservableObject {
                 currentRSSI = best
             }
         } else {
-            let hasActiveRelayPeer = lanConflictDetectionEnabled
+            if let unlockAt = lastApproachUnlockCompletedAt, !userInteractedSinceApproachUnlock {
+                let elapsed = now.timeIntervalSince(unlockAt)
+                if elapsed >= 2.5 && screenMonitor.currentHardwareIdleSeconds < elapsed - 2.0 {
+                    userInteractedSinceApproachUnlock = true
+                }
+            }
+            let hasSharedRelayPeer = lanConflictDetectionEnabled
                 && lanSignalRelayEnabled
+                && lanConflicts.contains(where: { $0.peerRelayEnabled })
+            let hasActiveRelayPeer = hasSharedRelayPeer
                 && lanConflicts.contains(where: { $0.peerRelayEnabled && $0.peerHoldingActiveBLE })
-            let silenceLimit = max(autoLockDelaySeconds + 10.0, 15.0) + (hasActiveRelayPeer ? 5.0 : 0.0)
+            let inLanHandoverGrace = lanConflictDetectionEnabled
+                && lanSignalRelayEnabled
+                && now.timeIntervalSince(lastLanHandoverTransitionAt) < 10.0
+            let silenceLimit = max(autoLockDelaySeconds + 10.0, 15.0) + ((hasActiveRelayPeer || inLanHandoverGrace) ? 5.0 : 0.0)
+            let linkLostGrace: TimeInterval = (hasSharedRelayPeer || inLanHandoverGrace)
+                ? max(autoLockDelaySeconds, 10.0)
+                : autoLockDelaySeconds
             // 亮屏预警自救：在触达 15 秒判离锁屏前（静默 >= 6.5 秒即介入），主动解除卡死的 .connecting/假在线并刷新扫描，
             // 留出 8+ 秒窗口抢回信号，彻底避免两台 Mac 同绑一台 iPhone 时偶发断流误锁屏
             for dev in singleModeDevices {
@@ -1233,13 +1306,13 @@ final class MacAppController: NSObject, ObservableObject {
                 guard let state = singleKeyStates[dev.id] else { return true }
                 let keySilence = state.lastSeenAt.map { now.timeIntervalSince($0) } ?? 999
                 if keySilence >= silenceLimit { return true }
-                if let lostAt = state.linkLostAt, now.timeIntervalSince(lostAt) >= autoLockDelaySeconds { return true }
+                if let lostAt = state.linkLostAt, now.timeIntervalSince(lostAt) >= linkLostGrace { return true }
                 if let f = state.filteredRSSI, Double(f) < lockRssiThreshold, keySilence >= autoLockDelaySeconds { return true }
                 return false
             }
             let anyKeyLinkLost = singleModeDevices.contains { dev in
                 guard let lostAt = singleKeyStates[dev.id]?.linkLostAt else { return false }
-                return now.timeIntervalSince(lostAt) >= autoLockDelaySeconds
+                return now.timeIntervalSince(lostAt) >= linkLostGrace
             }
 
             if allKeysGone {
@@ -1345,7 +1418,10 @@ final class MacAppController: NSObject, ObservableObject {
            lockedNow,
            let prev = prevRaw,
            (rawRSSI - prev) >= 6,
-           Double(max(rawRSSI, filteredRSSI)) < effectiveApproachUnlockThreshold(hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture),
+           Double(max(rawRSSI, filteredRSSI)) < effectiveApproachUnlockThreshold(
+               hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture,
+               suppressedBorderline: suppressBorderlineApproachInCurrentLock
+           ),
            (isApproachUnlockActive && state.isApproachArmed) || pendingWakeRetryUntil != nil,
            now.timeIntervalSince(state.lastTrendProbeAt) >= 0.8 {
             state.lastTrendProbeAt = now
@@ -1406,9 +1482,35 @@ final class MacAppController: NSObject, ObservableObject {
         var state = singleKeyStates[device.id] ?? SingleKeySignalState()
         let now = Date()
 
-        // 只要锁屏期间信号曾跌破深度离开线（min(解锁,锁屏) - 4 dB），即确认人已真正远离，回桌时严格按用户设定的解锁阈值生效
-        if Double(effectiveRSSI) <= deepDepartureThreshold || Double(filteredRSSI) <= deepDepartureThreshold {
-            state.hasConfirmedDeepDeparture = true
+        // 深度离开判定去毛刺：需平滑信号持续跌破 min(解锁,锁屏) - 6 dB 满 3 秒，才确认人已真正远离（防单包毛刺提前解除滞回保护）
+        if Double(filteredRSSI) <= deepDepartureThreshold {
+            if let since = state.deepDepartureSince {
+                if now.timeIntervalSince(since) >= 3.0 {
+                    state.hasConfirmedDeepDeparture = true
+                }
+            } else {
+                state.deepDepartureSince = now
+            }
+        } else {
+            state.deepDepartureSince = nil
+        }
+
+        // 若本轮处于「无人操作自动回锁」防循环抑制态，仅在真正彻底离开房间（平滑信号持续极弱 <= min(锁屏线-10, -82) 满 5 秒，或蓝牙静默断开）时才解除抑制
+        if suppressBorderlineApproachInCurrentLock {
+            let veryDeepThreshold = min(lockRssiThreshold - 10.0, -82.0)
+            if Double(filteredRSSI) <= veryDeepThreshold {
+                if let since = state.veryDeepDepartureSince {
+                    if now.timeIntervalSince(since) >= 5.0 {
+                        suppressBorderlineApproachInCurrentLock = false
+                        state.hasConfirmedDeepDeparture = true
+                        state.veryDeepDepartureSince = nil
+                    }
+                } else {
+                    state.veryDeepDepartureSince = now
+                }
+            } else {
+                state.veryDeepDepartureSince = nil
+            }
         }
 
         if !state.isApproachArmed {
@@ -1437,7 +1539,10 @@ final class MacAppController: NSObject, ObservableObject {
             return
         }
 
-        let targetRSSI = effectiveApproachUnlockThreshold(hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture)
+        let targetRSSI = effectiveApproachUnlockThreshold(
+            hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture,
+            suppressedBorderline: suppressBorderlineApproachInCurrentLock
+        )
         if Double(effectiveRSSI) >= targetRSSI {
             if isApproachBlockedByQuietHours() {
                 state.consecutiveApproachHits = 0
@@ -1458,6 +1563,8 @@ final class MacAppController: NSObject, ObservableObject {
                 for key in singleKeyStates.keys {
                     singleKeyStates[key]?.isApproachArmed = false
                     singleKeyStates[key]?.hasConfirmedDeepDeparture = false
+                    singleKeyStates[key]?.deepDepartureSince = nil
+                    singleKeyStates[key]?.veryDeepDepartureSince = nil
                     singleKeyStates[key]?.approachAwaySince = nil
                     singleKeyStates[key]?.consecutiveApproachHits = 0
                 }
@@ -1502,6 +1609,13 @@ final class MacAppController: NSObject, ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     if unlocked {
+                        if isApproachWake {
+                            self.lastApproachUnlockCompletedAt = Date()
+                            self.userInteractedSinceApproachUnlock = false
+                        } else {
+                            self.lastApproachUnlockCompletedAt = nil
+                            self.userInteractedSinceApproachUnlock = true
+                        }
                         self.recordDesktopUnlockStat(firstRound: attempt <= 1)
                         self.triggerReturnShortcutIfConfigured()
                         let elapsed = Date().timeIntervalSince(unlockStartedAt)
@@ -1594,15 +1708,22 @@ final class MacAppController: NSObject, ObservableObject {
 
     /// 判定“已真正远离”的深度离开阈值（比两根滑块中的较远者再低 4 dB）
     private var deepDepartureThreshold: Double {
-        min(rssiThreshold, lockRssiThreshold) - 4.0
+        min(rssiThreshold, lockRssiThreshold) - 6.0
     }
 
     /// 走近无感解锁动态滞回阈值：
-    /// - 若本轮锁屏期间已确认真正远离过（跌破深度离开线或蓝牙断连），严格按用户设定的 rssiThreshold 生效（完全支持相等或交叉设定）；
-    /// - 若锁屏后从未远离（人停在锁屏边界原地抖动），临时要求超过锁屏线 +4 dB 才自动亮屏，杜绝原地反复锁解
-    private func effectiveApproachUnlockThreshold(hasConfirmedDeepDeparture: Bool) -> Double {
-        if !hasConfirmedDeepDeparture && autoLockOnLeave && rssiThreshold < lockRssiThreshold + 4.0 {
-            return min(-48.0, lockRssiThreshold + 4.0)
+    /// - 若上一轮自动解锁全程无人碰键鼠即被回锁（suppressedBorderline），要求明显贴近桌边（>= max(解锁+6, 锁屏+8)）才再次自动亮屏，杜绝临界点反复亮屏；
+    /// - 若锁屏后尚未确认真正深度离开（持续跌破深度离开线 3 秒或断连），临时要求超过锁屏线 +6 dB 才自动亮屏，挡住室内静态波动；
+    /// - 真正离开再回来时，严格按用户设定的 rssiThreshold 生效
+    private func effectiveApproachUnlockThreshold(hasConfirmedDeepDeparture: Bool, suppressedBorderline: Bool) -> Double {
+        if suppressedBorderline {
+            let raised = autoLockOnLeave
+                ? max(rssiThreshold + 6.0, lockRssiThreshold + 8.0)
+                : rssiThreshold + 6.0
+            return min(-48.0, raised)
+        }
+        if !hasConfirmedDeepDeparture && autoLockOnLeave && rssiThreshold < lockRssiThreshold + 6.0 {
+            return min(-48.0, lockRssiThreshold + 6.0)
         }
         return rssiThreshold
     }

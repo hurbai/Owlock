@@ -78,7 +78,7 @@ extension MacAppController {
                     let farAvg = self.medianCalibrationSample() ?? self.currentRSSI ?? -76
                     let mid = Double(nearAvg + farAvg) / 2.0
                     let suggestedUnlock = min(-48.0, max(-87.0, (mid + 2.0).rounded()))
-                    let rawLock = min(Double(farAvg) + 2.0, suggestedUnlock - 6.0)
+                    let rawLock = min(Double(farAvg) + 2.0, suggestedUnlock - 8.0)
                     let suggestedLock = min(-48.0, max(-87.0, rawLock.rounded()))
 
                     self.rssiThreshold = suggestedUnlock

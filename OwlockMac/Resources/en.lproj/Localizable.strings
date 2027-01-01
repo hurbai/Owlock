@@ -22,6 +22,7 @@
 "log.approach.key_away" = "Key %1$@ left range: approach auto-unlock armed";
 "log.approach.key_sustained_away" = "%1$@ stayed away from desk (%2$@ dBm): approach auto-unlock armed";
 "log.approach.ready_after_lock" = "Screen locked: approach auto-unlock armed";
+"log.approach.unattended_suppressed" = "Re-locked without activity: anti-loop active (come closer or tap input)";
 "log.calibration.done" = "Calibration done (near=%1$@, far=%2$@) -> Unlock %3$@ / Lock %4$@ dBm";
 "log.cooldown.auto" = "auto-lock cooldown";
 "log.cooldown.manual" = "manual-lock cooldown";
@@ -152,6 +153,9 @@
 "main.strict_mode_on" = "Strict Mode On";
 "main.temporarily_pause" = "Temporarily pause";
 "main.text" = "%1$@";
+"main.threshold_gap_fix" = "Separate";
+"main.threshold_gap_inverted" = "Lock threshold ≥ unlock; may loop";
+"main.threshold_gap_narrow" = "Only %1$@ dB from unlock; may loop";
 "main.tip_hold_your_device_close" = "Tip: Hold your device close to Mac to highlight it";
 "main.unlock_on_approach_hands_free" = "Unlock on approach (hands-free)";
 "main.unlock_on_key_mouse_when" = "Unlock on key/mouse (when nearby)";

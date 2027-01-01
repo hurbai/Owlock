@@ -878,6 +878,33 @@ struct MenuBarView: View {
                     .foregroundStyle(.tertiary)
                 }
 
+                if controller.isEnabled {
+                    let gap = Int((controller.rssiThreshold - controller.lockRssiThreshold).rounded())
+                    if gap < 6 {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.orange)
+                            Text(gap <= 0
+                                 ? lang.s("main.threshold_gap_inverted")
+                                 : lang.f("main.threshold_gap_narrow", String(gap)))
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button(lang.s("main.threshold_gap_fix")) {
+                                controller.applyRecommendedThresholdGap()
+                            }
+                            .controlSize(.mini)
+                            .fixedSize()
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.orange.opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Text(lang.s("main.leave_delay"))

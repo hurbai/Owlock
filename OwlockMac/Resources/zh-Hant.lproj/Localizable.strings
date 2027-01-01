@@ -22,6 +22,7 @@
 "log.approach.key_away" = "鑰匙 %1$@ 已離開範圍，走近自動解鎖已就緒";
 "log.approach.key_sustained_away" = "偵測到 %1$@ 已持續離開桌邊 (%2$@ dBm)，走近自動亮屏解鎖已就緒";
 "log.approach.ready_after_lock" = "鎖屏完成，走近自動亮屏解鎖已就緒";
+"log.approach.unattended_suppressed" = "無人操作自動回鎖，已啟用防循環保護（走近桌邊或碰鍵鼠即解）";
 "log.calibration.done" = "距離校準完成 (桌邊=%1$@, 遠端=%2$@) -> 解鎖 %3$@ / 鎖屏 %4$@ dBm";
 "log.cooldown.auto" = "自動鎖屏冷卻期";
 "log.cooldown.manual" = "手動鎖屏冷卻期";
@@ -152,6 +153,9 @@
 "main.strict_mode_on" = "嚴格模式已啟用";
 "main.temporarily_pause" = "暫時暫停自動鎖屏與解鎖";
 "main.text" = "已省 %1$@ 次";
+"main.threshold_gap_fix" = "一鍵拉開";
+"main.threshold_gap_inverted" = "鎖屏閾值不低於解鎖閾值，易反覆鎖解";
+"main.threshold_gap_narrow" = "與解鎖閾值僅差 %1$@ dB，易反覆鎖解";
 "main.tip_hold_your_device_close" = "提示：把手機貼近 Mac 會自動置頂並標綠「貼近」";
 "main.unlock_on_approach_hands_free" = "靠近自動解鎖（無需觸碰滑鼠或鍵盤）";
 "main.unlock_on_key_mouse_when" = "觸碰鍵/鼠解鎖（裝置在附近時）";
