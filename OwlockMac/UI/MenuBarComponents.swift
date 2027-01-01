@@ -101,13 +101,24 @@ struct SegmentedPillControl<Value: Hashable>: View {
 }
 
 struct RssiSliderSection: View {
+    struct InlineWarning {
+        let text: String
+        let actionTitle: String
+        let action: () -> Void
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
     let title: String
     @Binding var value: Double
     let fartherLabel: String
     let closerLabel: String
     let lang: AppLanguage
+    var warning: InlineWarning? = nil
 
     var body: some View {
+        let uiOrange = OwlockTheme.uiOrange(colorScheme)
+        let hasWarning = (warning != nil)
+
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
@@ -126,13 +137,47 @@ struct RssiSliderSection: View {
                 in: OwlockDefaults.minRssiThreshold ... OwlockDefaults.maxRssiThreshold
             )
             .controlSize(.small)
-            HStack {
-                Text(fartherLabel)
-                Spacer()
-                Text(closerLabel)
+
+            // 固定 18pt 单行底栏：普通刻度提示与窄间距提醒原地切换，不改变浮窗高度，彻底消除拖拽滑块时的闪烁
+            ZStack {
+                HStack {
+                    Text(fartherLabel)
+                    Spacer()
+                    Text(closerLabel)
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .opacity(hasWarning ? 0 : 1)
+                .allowsHitTesting(!hasWarning)
+
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(uiOrange)
+                    Text(warning?.text ?? "")
+                        .font(.system(size: 10))
+                        .foregroundStyle(uiOrange)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 4)
+                    Button {
+                        warning?.action()
+                    } label: {
+                        Text(warning?.actionTitle ?? "")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(uiOrange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(uiOrange.opacity(colorScheme == .dark ? 0.20 : 0.14))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                }
+                .opacity(hasWarning ? 1 : 0)
+                .allowsHitTesting(hasWarning)
             }
-            .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
+            .frame(height: 18)
         }
     }
 }

@@ -8,7 +8,6 @@ struct ProximityCardView: View {
 
     var body: some View {
         let uiBlue = OwlockTheme.uiBlue(colorScheme)
-        let uiOrange = OwlockTheme.uiOrange(colorScheme)
 
         VStack(alignment: .leading, spacing: 9) {
             ToggleRow(title: lang.s("main.auto_unlock_mac"), isOn: $controller.isEnabled)
@@ -88,40 +87,28 @@ struct ProximityCardView: View {
             ToggleRow(title: lang.s("main.auto_lock_on_leave"), isOn: $controller.autoLockOnLeave)
 
             if controller.autoLockOnLeave {
+                let lockGapWarning: RssiSliderSection.InlineWarning? = {
+                    guard controller.isEnabled else { return nil }
+                    let gap = Int((controller.rssiThreshold - controller.lockRssiThreshold).rounded())
+                    guard gap < OwlockDefaults.narrowThresholdGapWarning else { return nil }
+                    let text = gap <= 0
+                        ? lang.s("main.threshold_gap_inverted")
+                        : lang.f("main.threshold_gap_narrow", String(gap))
+                    return RssiSliderSection.InlineWarning(
+                        text: text,
+                        actionTitle: lang.s("main.threshold_gap_fix"),
+                        action: { controller.applyRecommendedThresholdGap() }
+                    )
+                }()
+
                 RssiSliderSection(
                     title: lang.s("main.lock_threshold"),
                     value: $controller.lockRssiThreshold,
                     fartherLabel: lang.s("main.farther_2"),
                     closerLabel: lang.s("main.closer_2"),
-                    lang: lang
+                    lang: lang,
+                    warning: lockGapWarning
                 )
-
-                if controller.isEnabled {
-                    let gap = Int((controller.rssiThreshold - controller.lockRssiThreshold).rounded())
-                    if gap < OwlockDefaults.narrowThresholdGapWarning {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(uiOrange)
-                            Text(gap <= 0
-                                 ? lang.s("main.threshold_gap_inverted")
-                                 : lang.f("main.threshold_gap_narrow", String(gap)))
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 4)
-                            Button(lang.s("main.threshold_gap_fix")) {
-                                controller.applyRecommendedThresholdGap()
-                            }
-                            .controlSize(.mini)
-                            .fixedSize()
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(uiOrange.opacity(colorScheme == .dark ? 0.12 : 0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {

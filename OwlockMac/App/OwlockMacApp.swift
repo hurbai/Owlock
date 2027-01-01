@@ -261,7 +261,7 @@ final class OwlockAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        panel.setFrame(targetFrame, display: true, animate: false)
+        panel.setFrame(targetFrame, display: false, animate: false)
         CATransaction.commit()
         panel.invalidateShadow()
     }
