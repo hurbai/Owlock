@@ -4,6 +4,15 @@
 
 ---
 
+## [v1.0.28] - 2027-01-01
+
+### 新增与改进
+- **应用包内置 `sudo` PAM 安装脚本与源码 & 消除构建机路径残留**：通过工程配置将 `scripts/install_sudo_pam.sh`、`scripts/uninstall_sudo_pam.sh` 与 `OwlockPAM/pam_owlock.c` 随 `.app` 一同打包至 `Owlock.app/Contents/Resources/`，纯 `.dmg` 安装用户无需克隆源码仓库即可直接运行设置页复制的 `sudo` PAM 安装命令；同步移除 `#filePath` 开发者源码路径回退逻辑，确保 Release 二进制零本机路径泄露。
+- **新增 macOS GitHub Actions CI 工作流**：新增 `.github/workflows/ci.yml`，在 `push` 至 `main` 与 Pull Request 时自动执行 `.strings` / `Info.plist` 校验、三语键位与占位符一致性及零未使用键检查、`zsh -n` 脚本语法校验、`xcodegen` 工程生成、`OwlockMacTests` 单元测试，以及通用双架构（`arm64` + `x86_64`）Release 构建与包内 PAM 资源 / 二进制路径泄露校验。
+- **补全英文文档与安全模型 FAQ**：新增英文版说明文档 [`README_EN.md`](README_EN.md)，在 [`README.md`](README.md) 顶部接入 CI 状态徽章与双语切换入口，新增「安全模型与常见问题 (FAQ)」章节与内置 PAM 安装说明，并修正设备筛选胶囊文案（`手机/手表 | 全部`）。
+
+---
+
 ## [v1.0.27] - 2027-01-01
 
 ### 优化与修复

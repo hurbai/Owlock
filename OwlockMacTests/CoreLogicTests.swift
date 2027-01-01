@@ -304,3 +304,62 @@ final class BLEConnectCycleTimingTests: XCTestCase {
         XCTAssertEqual(SingleModeBLEScanner.failToConnectRetryDelay(forAttempts: 20), 3.0, accuracy: 0.001)
     }
 }
+
+final class BundledSudoPAMResourcesTests: XCTestCase {
+
+    func testBundledPAMScriptsAndSourceExistAndResolveInsideAppBundle() throws {
+        let fm = FileManager.default
+        let resourceURL = try XCTUnwrap(Bundle.main.resourceURL, "Expected Bundle.main.resourceURL in test host")
+        let standardizedResources = resourceURL.standardizedFileURL
+
+        let installScript = standardizedResources.appendingPathComponent("scripts/install_sudo_pam.sh")
+        let uninstallScript = standardizedResources.appendingPathComponent("scripts/uninstall_sudo_pam.sh")
+        let pamSource = standardizedResources.appendingPathComponent("OwlockPAM/pam_owlock.c")
+
+        XCTAssertTrue(fm.fileExists(atPath: installScript.path), "Missing bundled install_sudo_pam.sh at \(installScript.path)")
+        XCTAssertTrue(fm.fileExists(atPath: uninstallScript.path), "Missing bundled uninstall_sudo_pam.sh at \(uninstallScript.path)")
+        XCTAssertTrue(fm.fileExists(atPath: pamSource.path), "Missing bundled pam_owlock.c at \(pamSource.path)")
+
+        // Confirm install_sudo_pam.sh's relative parent lookup locates the bundled pam_owlock.c.
+        let resolvedRelativePam = installScript
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("OwlockPAM/pam_owlock.c")
+            .standardizedFileURL
+        XCTAssertEqual(resolvedRelativePam.path, pamSource.path)
+
+        // Confirm resolveScriptPath resolves to the app bundle, not the developer source checkout.
+        let resolvedInstall = try XCTUnwrap(MacAppController.resolveScriptPath(named: "install_sudo_pam.sh"))
+        let resolvedInstallPath = URL(fileURLWithPath: resolvedInstall).standardizedFileURL.path
+        XCTAssertEqual(resolvedInstallPath, installScript.path)
+        XCTAssertTrue(
+            resolvedInstallPath.hasPrefix(Bundle.main.bundleURL.standardizedFileURL.path + "/Contents/Resources/scripts/"),
+            "Expected resolved path inside app bundle resources, got: \(resolvedInstallPath)"
+        )
+
+        let devRepoScriptPath = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("scripts/install_sudo_pam.sh")
+            .standardizedFileURL
+            .path
+        XCTAssertNotEqual(resolvedInstallPath, devRepoScriptPath)
+
+        // Confirm bundled scripts pass zsh syntax validation.
+        for scriptURL in [installScript, uninstallScript] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-n", scriptURL.path]
+            let stderrPipe = Pipe()
+            process.standardError = stderrPipe
+            try process.run()
+            process.waitUntilExit()
+            let stderrOutput = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            XCTAssertEqual(
+                process.terminationStatus,
+                0,
+                "zsh -n failed for \(scriptURL.lastPathComponent): \(stderrOutput)"
+            )
+        }
+    }
+}

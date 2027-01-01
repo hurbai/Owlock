@@ -13,9 +13,12 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/Platform-macOS%2014%2B-black.svg" alt="Platform: macOS 14+" />
   <img src="https://img.shields.io/badge/Swift-Native-orange.svg" alt="Swift Native" />
+  <a href="https://github.com/hurbai/Owlock/actions/workflows/ci.yml"><img src="https://github.com/hurbai/Owlock/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
 <p align="center">
+  <strong>简体中文</strong> ·
+  <a href="README_EN.md">English</a> ·
   <a href="CHANGELOG.md">更新日志 (Changelog)</a> ·
   <a href="CONTRIBUTING.md">贡献指南 (Contributing)</a> ·
   <a href="LICENSE">MIT 协议</a>
@@ -25,7 +28,7 @@
 
 ## 核心特性
 
-- **免手机端 App · 多钥匙近场感应与硬件识别**：仅需 Mac 端即可直接绑定身边的 iPhone、Apple Watch 或备用手机（最多 3 把钥匙，任意一台在附近即免锁可解，全部离开才自动锁屏）。内置 GATT `0x180A / 0x2A24` 硬件型号探测与全平台 SF Symbols 图标映射，可精准识别自定义命名的苹果与蓝牙设备，并提供两段式设备筛选胶囊（`仅手机/手表` | `全部`）。
+- **免手机端 App · 多钥匙近场感应与硬件识别**：仅需 Mac 端即可直接绑定身边的 iPhone、Apple Watch 或备用手机（最多 3 把钥匙，任意一台在附近即免锁可解，全部离开才自动锁屏）。内置 GATT `0x180A / 0x2A24` 硬件型号探测与全平台 SF Symbols 图标映射，可精准识别自定义命名的苹果与蓝牙设备，并提供两段式设备筛选胶囊（`手机/手表` | `全部`）。
 - **靠近自动亮屏 & 触碰秒解**：
   - **靠近自动解锁**：离开后走回桌边无需碰键鼠，自动点亮屏幕并在 ~1.0 秒内进桌面（支持外接显示器深度休眠真亮屏握手检测、走近趋势快测、Intel 机型解锁时序自适应，以及**无人操作临界防循环保护**）。
   - **触碰键/鼠解锁**：内核 `IOHIDSystem` 硬件级活动感知 + `AXSecureTextField` 焦点探测 + 60Hz 帧同步零丢字输入，兼容 Fliqlo 等第三方屏保并优化屏保唤醒时序。
@@ -48,12 +51,15 @@ Owlock/
 ├── LICENSE                            # MIT 开源协议
 ├── CHANGELOG.md                       # 版本演进与更新日志
 ├── CONTRIBUTING.md                    # 构建、签名、PAM 调试与贡献指南
-├── README.md                          # 项目说明文档
+├── README.md                          # 项目说明文档（简体中文）
+├── README_EN.md                       # Project documentation (English)
 ├── project.yml                        # XcodeGen 工程配置
 ├── .github/
-│   └── ISSUE_TEMPLATE/
-│       ├── bug_report.md              # Bug 反馈模板
-│       └── feature_request.md         # 功能建议模板
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.md              # Bug 反馈模板
+│   │   └── feature_request.md         # 功能建议模板
+│   └── workflows/
+│       └── ci.yml                     # macOS 自动化构建、单元测试与静态校验 CI
 ├── assets/
 │   ├── OwlockIcon.svg                 # 应用矢量 Logo 原图
 │   ├── VolumeIcon.icns                # DMG 预裁切圆角卷标图标
@@ -171,17 +177,47 @@ xcodebuild -project Owlock.xcodeproj -scheme OwlockMac -configuration Release cl
 
 ### 4. 可选：启用终端 `sudo` 近场免密
 
-仓库不提交预编译二进制文件。执行下方脚本将自动调用本机 `clang`（如未安装会提示运行 `xcode-select --install`），从 [`OwlockPAM/pam_owlock.c`](OwlockPAM/pam_owlock.c) 现场编译通用双架构（`arm64` + `x86_64`）`pam_owlock.so` 并安装至 `/usr/local/lib/pam/pam_owlock.so` 与 `/etc/pam.d/sudo_local`：
+仓库不提交预编译二进制文件。`.dmg` 安装包内的 `Owlock.app/Contents/Resources/` 已随应用内置 `scripts/install_sudo_pam.sh`、`scripts/uninstall_sudo_pam.sh` 与 [`OwlockPAM/pam_owlock.c`](OwlockPAM/pam_owlock.c)，无需克隆仓库即可在 Owlock 设置页直接复制安装命令运行（或手动执行下方对应命令）。安装脚本会自动调用本机 `clang`（如未安装会提示运行 `xcode-select --install`），现场编译通用双架构（`arm64` + `x86_64`）`pam_owlock.so` 并安装至 `/usr/local/lib/pam/pam_owlock.so` 与 `/etc/pam.d/sudo_local`：
 
 ```bash
+# 直接安装的 .dmg 用户（无需克隆仓库）
+sudo zsh /Applications/Owlock.app/Contents/Resources/scripts/install_sudo_pam.sh
+
+# 从源码仓库运行
 sudo ./scripts/install_sudo_pam.sh
 ```
 
 ---
 
+## 安全模型与常见问题 (FAQ)
+
+### 1. 为什么首次打开 `.dmg` 会提示创建并信任本机 `Owlock Local Signer` 证书？
+个人开源项目未购买每年 $99 的 Apple Developer 开发者账号。若直接采用临时 ad-hoc 签名，每次升级版本后应用签名都会变更，macOS 会因此清空「辅助功能」与「蓝牙」授权。首次打开时在独立的本机签名钥匙串（`~/Library/Application Support/Owlock/signer.keychain-db`）中创建并信任仅属于你本机的 20 年证书 `Owlock Local Signer`，可让后续应用内一键更新始终保持同一代码签名身份，持久保留辅助功能与蓝牙权限。
+
+### 2. 开机密码存在哪？安全吗？
+开机密码仅通过系统 API 加密存放在本机 **macOS 系统登录钥匙串（Keychain）** 中，并绑定严格访问控制列表（ACL，仅允许 Owlock 自身访问）。密码**绝不写入磁盘文件、绝不输出到任何运行日志**；即便启用了可选的「同桌多 Mac 局域网信号共享」，局域网内也只交换蓝牙信号强度与设备标识，**永不传输密码**。
+
+### 3. 为什么无开发者账号时更新版本后首次解锁前需在桌面点一次「始终允许」？
+在没有付费 Apple 开发者账号的环境下，macOS 的 `securityd` 安全机制会在应用二进制更新后要求用户在桌面显式确认一次严格钥匙串项的访问权限。你在桌面点击一次 **「始终允许」** 后，Owlock 会自动完成新版本的严格归属交接，之后在锁屏状态下自动解锁全程零弹窗、无需再次确认。
+
+### 4. 如何 100% 无残留彻底卸载？
+在终端运行完整卸载脚本即可一键清除应用本体、钥匙串密码、本机 `Owlock Local Signer` 证书与信任记录、偏好设置、TCC 隐私权限、`sudo` PAM 模块及所有缓存日志：
+
+```bash
+# 本地仓库运行
+./scripts/uninstall_all.sh
+
+# 或无需克隆仓库直接在线执行
+zsh -c "$(curl -fsSL https://raw.githubusercontent.com/hurbai/Owlock/main/scripts/uninstall_all.sh)"
+```
+
+> **提示**：如果你只想清理运行日志、临时 Socket 和 `sudo` PAM 模块，但希望**保留**本机 `Owlock Local Signer` 签名证书与 `/Applications/Owlock.app` 本体，请使用 `./scripts/cleanup_owlock.sh`。
+
+---
+
 ## 无残留卸载
 
-如需彻底移除 Owlock 及其钥匙串密码、偏好设置、日志缓存与 `sudo` PAM 模块，执行：
+如需彻底移除 Owlock 及其钥匙串密码、本机签名证书、偏好设置、日志缓存与 `sudo` PAM 模块，执行：
 ```bash
 ./scripts/uninstall_all.sh
 ```

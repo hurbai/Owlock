@@ -3,12 +3,13 @@ set -euo pipefail
 
 if [[ "$EUID" -ne 0 ]]; then
   echo "请使用 sudo 运行此脚本："
-  echo "  sudo $0"
+  echo "  sudo zsh \"$0\""
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PAM_SRC_C="$SCRIPT_DIR/../OwlockPAM/pam_owlock.c"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+ROOT_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+PAM_SRC_C="$ROOT_DIR/OwlockPAM/pam_owlock.c"
 PAM_DST="/usr/local/lib/pam/pam_owlock.so"
 SUDO_LOCAL="/etc/pam.d/sudo_local"
 PAM_LINE="auth       sufficient     /usr/local/lib/pam/pam_owlock.so"

@@ -185,7 +185,7 @@ extension MacAppController {
         }
     }
 
-    nonisolated private static func resolveScriptPath(named scriptName: String) -> String? {
+    nonisolated static func resolveScriptPath(named scriptName: String) -> String? {
         let fm = FileManager.default
 
         if let bundled = Bundle.main.resourceURL?.appendingPathComponent("scripts/\(scriptName)").path,
@@ -204,17 +204,6 @@ extension MacAppController {
             bundleDir = parent
         }
 
-        var sourceDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        for _ in 0..<6 {
-            let candidate = sourceDir.appendingPathComponent("scripts/\(scriptName)").path
-            if fm.fileExists(atPath: candidate) {
-                return candidate
-            }
-            let parent = sourceDir.deletingLastPathComponent()
-            if parent.path == sourceDir.path { break }
-            sourceDir = parent
-        }
-
         let cwdCandidate = URL(fileURLWithPath: fm.currentDirectoryPath)
             .appendingPathComponent("scripts/\(scriptName)").path
         if fm.fileExists(atPath: cwdCandidate) {
@@ -226,9 +215,9 @@ extension MacAppController {
 
     var installSudoPamCommand: String {
         if let path = Self.resolveScriptPath(named: "install_sudo_pam.sh") {
-            return "sudo \"\(path)\""
+            return "sudo zsh \"\(path)\""
         }
-        return "sudo ./scripts/install_sudo_pam.sh"
+        return "sudo zsh ./scripts/install_sudo_pam.sh"
     }
 
     static func checkSudoPamInstalled() -> Bool {

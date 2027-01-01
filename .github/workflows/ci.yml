@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, Test & Verify (macOS)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Static checks (plist, l10n parity & unused keys, shell syntax)
+        run: |
+          set -euo pipefail
+
+          echo ">>> Linting .strings and Info.plist..."
+          plutil -lint OwlockMac/Resources/*.lproj/*.strings OwlockMac/Info.plist
+
+          echo ">>> Verifying 3-locale key/placeholder parity and unused localization keys..."
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          locales = ["en", "zh-Hans", "zh-Hant"]
+          resources_dir = pathlib.Path("OwlockMac/Resources")
+          placeholder_re = re.compile(r"%(?:\d+\$)?(?:[0-9.]*[dfs@u])")
+          errors = []
+
+          def load_strings(path: pathlib.Path) -> dict[str, str]:
+              raw = subprocess.check_output(
+                  ["plutil", "-convert", "json", "-o", "-", str(path)]
+              )
+              return json.loads(raw)
+
+          for filename in ("Localizable.strings", "InfoPlist.strings"):
+              tables = {
+                  loc: load_strings(resources_dir / f"{loc}.lproj" / filename)
+                  for loc in locales
+              }
+              ref_loc = locales[0]
+              ref_table = tables[ref_loc]
+              ref_keys = set(ref_table.keys())
+
+              for loc in locales[1:]:
+                  cur_keys = set(tables[loc].keys())
+                  missing = sorted(ref_keys - cur_keys)
+                  extra = sorted(cur_keys - ref_keys)
+                  if missing:
+                      errors.append(f"{filename} ({loc}) missing keys: {missing}")
+                  if extra:
+                      errors.append(f"{filename} ({loc}) extra keys: {extra}")
+
+                  for key in sorted(ref_keys & cur_keys):
+                      ref_ph = sorted(placeholder_re.findall(ref_table[key]))
+                      cur_ph = sorted(placeholder_re.findall(tables[loc][key]))
+                      if ref_ph != cur_ph:
+                          errors.append(
+                              f"{filename} placeholder mismatch for '{key}' "
+                              f"({ref_loc}={ref_ph}, {loc}={cur_ph})"
+                          )
+
+              print(f"Verified {filename}: {len(ref_keys)} keys across {', '.join(locales)}")
+
+          localizable_keys = sorted(
+              load_strings(resources_dir / "en.lproj" / "Localizable.strings").keys()
+          )
+          swift_sources = "\n".join(
+              p.read_text(encoding="utf-8")
+              for p in pathlib.Path("OwlockMac").rglob("*.swift")
+          )
+          unused_keys = [
+              key
+              for key in localizable_keys
+              if f'"{key}"' not in swift_sources and f'"@{key}"' not in swift_sources
+          ]
+          if unused_keys:
+              errors.append(
+                  f"Unused keys in Localizable.strings ({len(unused_keys)}): {unused_keys}"
+              )
+          else:
+              print(f"Verified 0 unused keys out of {len(localizable_keys)} in Localizable.strings")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+          echo ">>> Checking zsh syntax for scripts/*.sh..."
+          zsh -n scripts/*.sh
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -project Owlock.xcodeproj \
+            -scheme OwlockMac \
+            -derivedDataPath "${RUNNER_TEMP}/owlock-test"
+
+      - name: Universal Release build & bundle verification
+        run: |
+          set -euo pipefail
+          DERIVED_DATA="${RUNNER_TEMP}/owlock-release"
+
+          xcodebuild \
+            -project Owlock.xcodeproj \
+            -scheme OwlockMac \
+            -configuration Release \
+            -derivedDataPath "$DERIVED_DATA" \
+            "ARCHS=arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            clean build
+
+          APP="$DERIVED_DATA/Build/Products/Release/Owlock.app"
+          BIN="$APP/Contents/MacOS/Owlock"
+
+          echo ">>> Verifying universal architectures..."
+          ARCH_INFO="$(lipo -info "$BIN")"
+          echo "$ARCH_INFO"
+          echo "$ARCH_INFO" | grep -q "x86_64"
+          echo "$ARCH_INFO" | grep -q "arm64"
+
+          echo ">>> Verifying bundled sudo PAM resources..."
+          for rel in \
+            "Contents/Resources/scripts/install_sudo_pam.sh" \
+            "Contents/Resources/scripts/uninstall_sudo_pam.sh" \
+            "Contents/Resources/OwlockPAM/pam_owlock.c"; do
+            if [[ ! -f "$APP/$rel" ]]; then
+              echo "ERROR: Missing bundled resource: $rel"
+              exit 1
+            fi
+          done
+
+          echo ">>> Verifying zero local home-path leaks in Release binary..."
+          if strings "$BIN" | grep -F "/Users/"; then
+            echo "ERROR: Found leaked local path in Release binary!"
+            exit 1
+          fi
+
+          echo "All Release bundle checks passed."
