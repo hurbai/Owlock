@@ -56,7 +56,98 @@ final class MacLanCoordinator {
     var onRelayedRSSI: ((String, Int, String, String) -> Void)?
     var onRelayedLost: ((String, String) -> Void)?
     var onPeerYieldedBLE: ((String, String) -> Void)?
+    var onPeerRequestedBLEProbe: ((String, String) -> Void)?
     var onDiagnosticEvent: ((String, [String], Bool) -> Void)?
+
+    /// 同局域网双机「防串台亮屏 + 礼貌交棒测距（probe）」策略（纯函数，便于单元测试锁定边界）：
+    /// - 亮屏稳态下维持「一主一从」零抢蓝牙；
+    /// - 锁屏端绝不直接用对端转发信号触发靠近亮屏；当对端信号不贴脸（< -56 dBm）且本机需要确认真实距离时，
+    ///   先保持本地 BLE 开放 2 秒（手机亮屏可 0 秒直接并发测距秒解），若仍无本地信号则发轻量 `probe` 请持主端礼貌松手 3.5 秒。
+    enum LanProbePolicy {
+        /// 对端信号 >= -56 dBm 视为“贴脸”（人正坐在对端桌前），锁屏本机安静让渡不打扰
+        static let peerCloseEnoughRSSI: Int = -56
+        /// 锁屏探距窗口内先尝试本地 BLE 的时长（秒），超时无本地信号才发 `probe` 请对端松手
+        static let probeLocalWaitSeconds: TimeInterval = 2.0
+        /// 单轮锁屏探距窗口上限（秒），超时仍未连上则恢复安静让渡，绝不持续抢蓝牙
+        static let probeWindowMaxSeconds: TimeInterval = 5.5
+        /// 两次 `probe` 请求 / 响应的最小冷却间隔（秒）
+        static let probeCooldownSeconds: TimeInterval = 12.0
+        /// 对端信号相对上次探距时下降达到此幅度（dB），说明人已起身移动，允许发起新一轮探距
+        static let peerDropDeltaForReprobe: Int = 4
+        /// 持主端主动/被动礼貌松手时长（秒），远低于 15~20s 静默锁屏线，绝不导致持主端误锁
+        static let politeYieldDurationSeconds: TimeInterval = 3.5
+        /// 持主端主动弱信号让贤的连续持续时长（秒）与冷却（秒）
+        static let weakHandoverDurationSeconds: TimeInterval = 2.0
+        static let weakHandoverCooldownSeconds: TimeInterval = 15.0
+
+        /// 锁屏待解锁端收到对端转发信号时，是否应保持本机 BLE 开放以便自测真实距离
+        static func shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: Bool,
+            isApproachArmed: Bool,
+            peerRSSI: Int,
+            lastProbePeerRSSI: Int?,
+            probeWindowStart: Date?,
+            lastProbeRequestedAt: Date,
+            now: Date
+        ) -> Bool {
+            guard isScreenLocked, isApproachArmed else { return false }
+            // 对端已经贴脸，说明人正坐在对端面前，本机安静让渡
+            if peerRSSI >= peerCloseEnoughRSSI {
+                return false
+            }
+            // 若已在当前探距窗口内，允许完整跑完最多 5.5 秒（2s 本地试连 + 3.5s 对端礼貌松手）
+            if let start = probeWindowStart {
+                return now.timeIntervalSince(start) < probeWindowMaxSeconds
+            }
+            // 本轮锁屏尚未探过：立即开放探距
+            guard let lastPeer = lastProbePeerRSSI else {
+                return true
+            }
+            // 此前已探过且本机较远：仅当对端信号相对上次明显变弱（>= 4 dB）且冷却已过时再探一次，防稳态反复打扰
+            if peerRSSI <= lastPeer - peerDropDeltaForReprobe,
+               now.timeIntervalSince(lastProbeRequestedAt) >= probeCooldownSeconds {
+                return true
+            }
+            return false
+        }
+
+        /// 探距窗口已持续满 2 秒且仍未收到本机真实 BLE 信号时，发 `probe` 请持主端礼貌松手
+        static func shouldSendProbeRequest(
+            probeWindowStart: Date?,
+            lastProbeRequestedAt: Date,
+            hasFreshLocalBLE: Bool,
+            now: Date
+        ) -> Bool {
+            guard !hasFreshLocalBLE, let start = probeWindowStart else { return false }
+            let elapsed = now.timeIntervalSince(start)
+            return elapsed >= probeLocalWaitSeconds
+                && elapsed < probeWindowMaxSeconds
+                && now.timeIntervalSince(lastProbeRequestedAt) >= probeCooldownSeconds
+        }
+
+        /// 持主端收到对端 `probe` 请求时，是否应礼貌松手 3.5 秒
+        static func shouldAcceptPeerProbeRequest(
+            localRSSI: Int?,
+            isUserActivelyTypingOrMoving: Bool,
+            lastHandoverAt: Date,
+            now: Date
+        ) -> Bool {
+            guard now.timeIntervalSince(lastHandoverAt) >= probeCooldownSeconds else { return false }
+            // 本机用户正敲键盘/动鼠标，或手机已经贴脸（>= -56 dBm），拒绝让渡避免无谓断连
+            if isUserActivelyTypingOrMoving {
+                return false
+            }
+            if let localRSSI, localRSSI >= peerCloseEnoughRSSI {
+                return false
+            }
+            return true
+        }
+
+        /// 持主端提早主动弱信号让贤线：取 `max(锁屏线 - 2, 解锁线 - 2)`，让人刚从持主端起身走向另一台时就能在 2 秒内交棒
+        static func activeWeakHandoverThreshold(unlockThreshold: Double, lockThreshold: Double) -> Double {
+            max(lockThreshold - 2.0, unlockThreshold - 2.0)
+        }
+    }
 
     /// 就近择优 + 确定性主从仲裁：
     /// 若双方同时连上同一设备，优先由真实信号更强（高 >= 4 dB）的一方持有主蓝牙；信号相近（±3 dB 内）时按稳定 instanceId 仲裁，杜绝乒乓来回切换。
@@ -260,6 +351,16 @@ final class MacLanCoordinator {
         for sub in matching {
             sub.connection.send(content: data, completion: .idempotent)
         }
+    }
+
+    /// 锁屏待解锁端请求持主对端礼貌松手 3.5 秒以便自测真实距离（向下兼容旧版，旧版收到未知 type 会安全忽略）
+    func requestPeerBLEProbe(fingerprint: String, toPeerId peerId: String) {
+        guard discoveryEnabled, relayEnabled,
+              let sub = outgoingSubscriptions[peerId],
+              sub.isReady else { return }
+        let payload = "{\"type\":\"probe\",\"fp\":\"\(fingerprint)\"}\n"
+        guard let data = payload.data(using: .utf8) else { return }
+        sub.connection.send(content: data, completion: .idempotent)
     }
 
     /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向同局域网共享对端请求立即回传最新缓存信号，若 TCP 未就绪/心跳已超时则立刻重建连接
@@ -673,6 +774,9 @@ final class MacLanCoordinator {
             } else if type == "ping" {
                 pushCachedRSSI(to: sub)
                 sendPong(to: sub)
+            } else if type == "probe", let fp = obj["fp"] as? String, sub.subscribedKeys.contains(fp) {
+                let peerHost = peers[sub.peerId]?.hostName ?? "Mac"
+                onPeerRequestedBLEProbe?(fp, peerHost)
             }
         }
     }

@@ -26,6 +26,9 @@ extension MacAppController {
         lanCoordinator.onPeerYieldedBLE = { [weak self] fingerprint, peerHostName in
             self?.handleLanPeerYieldedBLE(fingerprint: fingerprint, peerHostName: peerHostName)
         }
+        lanCoordinator.onPeerRequestedBLEProbe = { [weak self] fingerprint, peerHostName in
+            self?.handleLanPeerRequestedBLEProbe(fingerprint: fingerprint, peerHostName: peerHostName)
+        }
         lanCoordinator.onDiagnosticEvent = { [weak self] key, args, isWarn in
             self?.logEvent(key: key, category: isWarn ? .warn : .info, args: args)
         }
@@ -70,20 +73,71 @@ extension MacAppController {
     func handleLanRelayedRSSI(fingerprint: String, rssi: Int, peerHostName: String, peerId: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
         let now = Date()
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
         var yieldChanged = false
+        var recoverIds: [UUID] = []
+
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
-            let state = singleKeyStates[dev.id]
-            let hasFreshLocalBLE = state?.localLastSeenAt.map { now.timeIntervalSince($0) < 4.0 } ?? false
-            let localRSSI = hasFreshLocalBLE ? (state?.filteredRSSI ?? state?.rawRSSI) : nil
-            // 若本机本地蓝牙已断流，或双方同时连上但对端明显更近（>= +4 dB）或仲裁由对端持主，则本机主动让渡并采用对端实时信号
+            var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
+            let hasFreshLocalBLE = state.localLastSeenAt.map { now.timeIntervalSince($0) < 4.0 } ?? false
+            let localRSSI = hasFreshLocalBLE ? (state.filteredRSSI ?? state.rawRSSI) : nil
+            // 若本机本地蓝牙已断流，或双方同时连上但对端明显更近（>= +4 dB）或仲裁由对端持主，则采用对端信号
             if hasFreshLocalBLE && !lanCoordinator.shouldYieldBLE(localRSSI: localRSSI, peerRSSI: rssi, toPeerId: peerId) {
                 continue
             }
-            if lanYieldedUntil[dev.id] == nil {
-                yieldChanged = true
+
+            let keepLocalOpenForProbe = MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+                isScreenLocked: lockedNow,
+                isApproachArmed: isApproachUnlockActive && state.isApproachArmed,
+                peerRSSI: rssi,
+                lastProbePeerRSSI: state.lastLanProbePeerRSSI,
+                probeWindowStart: state.lockedLanProbeWindowStart,
+                lastProbeRequestedAt: state.lastLanProbeRequestedAt,
+                now: now
+            )
+
+            if keepLocalOpenForProbe {
+                if state.lockedLanProbeWindowStart == nil {
+                    state.lockedLanProbeWindowStart = now
+                }
+                // 保持本机 BLE 开放以便自测真实距离（若此前在让渡态，立刻解除并唤起本地蓝牙）
+                if lanYieldedUntil.removeValue(forKey: dev.id) != nil {
+                    yieldChanged = true
+                    recoverIds.append(dev.id)
+                }
+                // 试连 2 秒仍无本地信号（典型为 iPhone 息屏单链路被对端占着），礼貌发 probe 请对端松手 3.5 秒
+                if MacLanCoordinator.LanProbePolicy.shouldSendProbeRequest(
+                    probeWindowStart: state.lockedLanProbeWindowStart,
+                    lastProbeRequestedAt: state.lastLanProbeRequestedAt,
+                    hasFreshLocalBLE: hasFreshLocalBLE,
+                    now: now
+                ) {
+                    state.lastLanProbeRequestedAt = now
+                    state.lastLanProbePeerRSSI = rssi
+                    lanCoordinator.requestPeerBLEProbe(fingerprint: fingerprint, toPeerId: peerId)
+                }
+                singleKeyStates[dev.id] = state
+            } else {
+                // 探距窗口刚结束仍未连上，或对端本就贴脸/刚完成仲裁让渡：记录当前对端信号并安静让渡，绝不抢蓝牙
+                if state.lockedLanProbeWindowStart != nil {
+                    state.lockedLanProbeWindowStart = nil
+                    state.lastLanProbePeerRSSI = rssi
+                    singleKeyStates[dev.id] = state
+                } else if lockedNow && hasFreshLocalBLE && rssi < MacLanCoordinator.LanProbePolicy.peerCloseEnoughRSSI {
+                    // 刚自测完本机且经 shouldYieldBLE 确认对端更近：记住此刻对端 RSSI，避免原地反复重探
+                    state.lastLanProbePeerRSSI = rssi
+                    singleKeyStates[dev.id] = state
+                } else if rssi >= MacLanCoordinator.LanProbePolicy.peerCloseEnoughRSSI {
+                    state.lockedLanProbeWindowStart = nil
+                    singleKeyStates[dev.id] = state
+                }
+                if lanYieldedUntil[dev.id] == nil {
+                    yieldChanged = true
+                }
+                lanYieldedUntil[dev.id] = now.addingTimeInterval(5.5)
             }
-            lanYieldedUntil[dev.id] = now.addingTimeInterval(5.5)
+
             lastLanRelayAcceptedAt = now
             if activeLanRelayPeerName != peerHostName {
                 activeLanRelayPeerName = peerHostName
@@ -92,6 +146,9 @@ extension MacAppController {
         }
         if yieldChanged {
             refreshLanYieldedTargets(now: now)
+        }
+        for id in recoverIds {
+            singleScanner.recoverTarget(id: id, forceReconnect: false)
         }
     }
 
@@ -136,6 +193,43 @@ extension MacAppController {
         }
         for dev in singleModeDevices where MacLanCoordinator.fingerprint(for: dev.name) == fingerprint {
             singleScanner.recoverTarget(id: dev.id, forceReconnect: true)
+        }
+    }
+
+    /// 收到锁屏对端的礼貌探距请求（`probe`）：
+    /// 若本机当前不处于贴脸态（< -56 dBm）且用户未正在敲键鼠，则礼貌松手 3.5 秒并广播 `yield` 让锁屏端立刻测距，
+    /// 3.5 秒远低于亮屏 15~20s 静默锁屏线，绝不会导致本机误锁。
+    func handleLanPeerRequestedBLEProbe(fingerprint: String, peerHostName: String) {
+        guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
+        let now = Date()
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+        let activelyUsing = !lockedNow && screenMonitor.currentHardwareIdleSeconds < 3.0
+        var yieldChanged = false
+
+        for dev in singleModeDevices {
+            guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
+            var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
+            let hasFreshLocal = state.localLastSeenAt.map { now.timeIntervalSince($0) < 6.0 } ?? false
+            guard hasFreshLocal else { continue }
+            let localRSSI = state.filteredRSSI ?? state.rawRSSI
+
+            guard MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
+                localRSSI: localRSSI,
+                isUserActivelyTypingOrMoving: activelyUsing,
+                lastHandoverAt: state.lastLanHandoverAt,
+                now: now
+            ) else { continue }
+
+            state.lastLanHandoverAt = now
+            state.weakForLanHandoverSince = nil
+            singleKeyStates[dev.id] = state
+            lastLanHandoverTransitionAt = now
+            lanYieldedUntil[dev.id] = now.addingTimeInterval(MacLanCoordinator.LanProbePolicy.politeYieldDurationSeconds)
+            yieldChanged = true
+            lanCoordinator.publishLocalKeyYield(fingerprint: fingerprint)
+        }
+        if yieldChanged {
+            refreshLanYieldedTargets(now: now)
         }
     }
 

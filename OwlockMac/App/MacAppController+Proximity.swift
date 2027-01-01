@@ -98,6 +98,9 @@ extension MacAppController {
                 state.linkLostAt = nil
                 state.farWeakWhileLockedSince = nil
                 state.hasReleasedWeakThisDeparture = false
+                state.lockedLanProbeWindowStart = nil
+                state.lastLanProbePeerRSSI = nil
+                state.lastLanProbeRequestedAt = .distantPast
                 singleKeyStates[dev.id] = state
                 if state.isApproachArmed { anyArmed = true }
             }
@@ -121,6 +124,9 @@ extension MacAppController {
                 singleKeyStates[key]?.consecutiveApproachHits = 0
                 singleKeyStates[key]?.farWeakWhileLockedSince = nil
                 singleKeyStates[key]?.hasReleasedWeakThisDeparture = false
+                singleKeyStates[key]?.lockedLanProbeWindowStart = nil
+                singleKeyStates[key]?.lastLanProbePeerRSSI = nil
+                singleKeyStates[key]?.lastLanProbeRequestedAt = .distantPast
             }
             // 若应用启动时正处于锁屏态导致未完成新版钥匙串归属交接，解锁回桌面后自动补做一次
             prewarmKeychainAccessAfterBinaryChangeIfNeeded()
@@ -262,6 +268,9 @@ extension MacAppController {
                     state.hasConfirmedDeepDeparture = true
                     state.deepDepartureSince = nil
                     state.veryDeepDepartureSince = nil
+                    state.lockedLanProbeWindowStart = nil
+                    state.lastLanProbePeerRSSI = nil
+                    state.lastLanProbeRequestedAt = .distantPast
                     suppressBorderlineApproachInCurrentLock = false
                     if !state.isApproachArmed {
                         state.isApproachArmed = true
@@ -362,6 +371,14 @@ extension MacAppController {
         let policy = proximityPolicy
         var state = singleKeyStates[deviceId] ?? SingleKeySignalState()
         let prevRaw = state.rawRSSI
+        // 从局域网中继切回本机真实 BLE 首包时重置平滑器，避免之前对端的远距离缓存拖慢本机近距首包解锁
+        if !isLanRelay,
+           let lastLocal = state.localLastSeenAt,
+           now.timeIntervalSince(lastLocal) > 5.0 {
+            state.smoother.reset()
+        } else if !isLanRelay, state.localLastSeenAt == nil, state.filteredRSSI != nil {
+            state.smoother.reset()
+        }
         let filteredRSSI = state.smoother.filter(rawRSSI)
         state.rawRSSI = rawRSSI
         state.filteredRSSI = filteredRSSI
@@ -370,6 +387,7 @@ extension MacAppController {
 
         if !isLanRelay {
             state.localLastSeenAt = now
+            state.lockedLanProbeWindowStart = nil
             if activeLanRelayPeerName != nil {
                 activeLanRelayPeerName = nil
             }
@@ -380,18 +398,26 @@ extension MacAppController {
                 }
                 lanCoordinator.publishLocalRSSI(fingerprint: fp, rssi: filteredRSSI)
 
-                // 同局域网共享主机「弱信号主动让贤」：
-                // 仅当存在同局域网共享对端、且主机自身信号持续 3 秒弱于 (锁屏线 - 2 dB) 时，短暂让出蓝牙 4 秒给对端就近接管（15 秒冷却防乒乓）
+                // 同局域网共享主机「弱信号提早礼貌让贤」：
+                // 仅当存在同局域网共享对端、本机未正在操作键鼠、且主机信号持续 2 秒弱于 max(锁屏线-2, 解锁线-2) 时，
+                // 礼貌松手 3.5 秒并通知对端就近接管（15 秒冷却防乒乓，且 3.5s 远低于亮屏 15~20s 静默锁屏线）
                 let hasSharedPeer = lanConflictDetectionEnabled
                     && lanSignalRelayEnabled
                     && lanConflicts.contains(where: { $0.peerRelayEnabled })
-                if hasSharedPeer && Double(filteredRSSI) < lockRssiThreshold - 2.0 {
+                let handoverThreshold = MacLanCoordinator.LanProbePolicy.activeWeakHandoverThreshold(
+                    unlockThreshold: rssiThreshold,
+                    lockThreshold: lockRssiThreshold
+                )
+                let activelyUsing = !lockedNow && screenMonitor.currentHardwareIdleSeconds < 3.0
+                if hasSharedPeer && !activelyUsing && Double(filteredRSSI) < handoverThreshold {
                     if let since = state.weakForLanHandoverSince {
-                        if now.timeIntervalSince(since) >= 3.0 && now.timeIntervalSince(state.lastLanHandoverAt) >= 15.0 {
+                        if now.timeIntervalSince(since) >= MacLanCoordinator.LanProbePolicy.weakHandoverDurationSeconds
+                            && now.timeIntervalSince(state.lastLanHandoverAt) >= MacLanCoordinator.LanProbePolicy.weakHandoverCooldownSeconds {
                             state.weakForLanHandoverSince = nil
                             state.lastLanHandoverAt = now
+                            lastLanHandoverTransitionAt = now
                             lanCoordinator.publishLocalKeyYield(fingerprint: fp)
-                            lanYieldedUntil[deviceId] = now.addingTimeInterval(4.0)
+                            lanYieldedUntil[deviceId] = now.addingTimeInterval(MacLanCoordinator.LanProbePolicy.politeYieldDurationSeconds)
                             refreshLanYieldedTargets(now: now)
                         }
                     } else {
@@ -472,7 +498,13 @@ extension MacAppController {
                 }
             }
             // 2. 每把钥匙独立评估「离开 → 走近自动亮屏解锁」
-            evaluateSingleKeyApproachUnlock(device: device, rawRSSI: rawRSSI, filteredRSSI: filteredRSSI, effectiveRSSI: effective)
+            evaluateSingleKeyApproachUnlock(
+                device: device,
+                rawRSSI: rawRSSI,
+                filteredRSSI: filteredRSSI,
+                effectiveRSSI: effective,
+                isLanRelay: isLanRelay
+            )
         } else {
             if Double(aggregateFiltered) >= lockRssiThreshold {
                 wasPhonePresentInCurrentSession = true
@@ -483,12 +515,14 @@ extension MacAppController {
     }
 
     /// 多钥匙独立评估「离开 → 走近自动亮屏解锁」：
-    /// 留在桌边充电的设备 A 不会误触发，而随身带走的设备 B 离开后再走近即可独立触发亮屏解锁
+    /// 留在桌边充电的设备 A 不会误触发，而随身带走的设备 B 离开后再走近即可独立触发亮屏解锁；
+    /// 局域网中继信号（isLanRelay == true）仅用于同步离桌武装态，绝不直接触发「靠近自动亮屏」，杜绝跨机串台亮屏。
     private func evaluateSingleKeyApproachUnlock(
         device: SingleModeDevice,
         rawRSSI: Int,
         filteredRSSI: Int,
-        effectiveRSSI: Int
+        effectiveRSSI: Int,
+        isLanRelay: Bool
     ) {
         guard isApproachUnlockActive,
               hasActivePairedDevice,
@@ -547,6 +581,13 @@ extension MacAppController {
             } else {
                 state.approachAwaySince = nil
             }
+            singleKeyStates[device.id] = state
+            return
+        }
+
+        // 防跨机串台亮屏：「靠近自动亮屏」仅认本机真实 BLE 测距；对端局域网信号只用于亮屏防误锁、离桌同步与主动触碰键鼠秒解
+        guard !isLanRelay else {
+            state.consecutiveApproachHits = 0
             singleKeyStates[device.id] = state
             return
         }

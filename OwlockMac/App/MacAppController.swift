@@ -328,9 +328,13 @@ final class MacAppController: ObservableObject {
         /// 锁屏后本地信号持续极弱的起始时刻，用于自动释放远距离弱连接方便跨房间另一台 Mac 秒连
         var farWeakWhileLockedSince: Date? = nil
         var hasReleasedWeakThisDeparture: Bool = false
-        /// 同局域网共享模式下，主机本地信号变弱（< 锁屏线-2）的起始时刻，用于持续 3 秒后主动让贤交棒给更近的对端 Mac
+        /// 同局域网共享模式下，主机本地信号变弱的起始时刻，用于持续 2 秒后主动让贤交棒给更近的对端 Mac
         var weakForLanHandoverSince: Date? = nil
         var lastLanHandoverAt: Date = .distantPast
+        /// 锁屏待解锁端收到对端非贴脸信号后的本地探距窗口状态（避免被对端弱信号死锁本机蓝牙，同时防稳态反复打扰对端）
+        var lockedLanProbeWindowStart: Date? = nil
+        var lastLanProbeRequestedAt: Date = .distantPast
+        var lastLanProbePeerRSSI: Int? = nil
     }
 
     var singleKeyStates: [UUID: SingleKeySignalState] = [:]

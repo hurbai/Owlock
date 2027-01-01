@@ -61,6 +61,143 @@ final class MacLanCoordinatorTests: XCTestCase {
             )
         }
     }
+
+    func testLanProbePolicyBlocksCrosstalkWhenPeerCloseEnough() {
+        let now = Date()
+        // Peer is right next to user (-56 dBm or stronger) -> locked peer stays quietly yielded
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -56,
+            lastProbePeerRSSI: nil,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: .distantPast,
+            now: now
+        ))
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -50,
+            lastProbePeerRSSI: nil,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: .distantPast,
+            now: now
+        ))
+    }
+
+    func testLanProbePolicyOpensWindowAndTriggersProbeThenBacksOff() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+
+        // First non-close peer signal (-64 dBm) opens local BLE probe window
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -64,
+            lastProbePeerRSSI: nil,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: .distantPast,
+            now: t0
+        ))
+
+        // At +1.5s: wait for local BLE first, do not send probe yet
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldSendProbeRequest(
+            probeWindowStart: t0,
+            lastProbeRequestedAt: .distantPast,
+            hasFreshLocalBLE: false,
+            now: t0.addingTimeInterval(1.5)
+        ))
+
+        // At +2.1s without local BLE: send polite probe request to peer
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldSendProbeRequest(
+            probeWindowStart: t0,
+            lastProbeRequestedAt: .distantPast,
+            hasFreshLocalBLE: false,
+            now: t0.addingTimeInterval(2.1)
+        ))
+
+        // If local BLE already connected, never send probe
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldSendProbeRequest(
+            probeWindowStart: t0,
+            lastProbeRequestedAt: .distantPast,
+            hasFreshLocalBLE: true,
+            now: t0.addingTimeInterval(2.1)
+        ))
+
+        // After 5.5s window expires, close window and return to quiet yield
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -64,
+            lastProbePeerRSSI: -64,
+            probeWindowStart: t0,
+            lastProbeRequestedAt: t0.addingTimeInterval(2.1),
+            now: t0.addingTimeInterval(5.6)
+        ))
+
+        // Steady peer at -60..-62 dBm (drop < 4 dB) does NOT re-probe repeatedly
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -62,
+            lastProbePeerRSSI: -60,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: t0.addingTimeInterval(2.1),
+            now: t0.addingTimeInterval(30.0)
+        ))
+
+        // Once user walks away from peer (-60 -> -65, drop >= 4 dB) after cooldown, re-probe triggers
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -65,
+            lastProbePeerRSSI: -60,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: t0.addingTimeInterval(2.1),
+            now: t0.addingTimeInterval(20.0)
+        ))
+    }
+
+    func testLanProbePolicyHostAcceptsOrDeclinesProbeAndThreshold() {
+        let now = Date(timeIntervalSince1970: 2_000)
+
+        // Declines if user actively typing/moving or phone is right next to host (-52 dBm) or within cooldown
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
+            localRSSI: -66,
+            isUserActivelyTypingOrMoving: true,
+            lastHandoverAt: .distantPast,
+            now: now
+        ))
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
+            localRSSI: -52,
+            isUserActivelyTypingOrMoving: false,
+            lastHandoverAt: .distantPast,
+            now: now
+        ))
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
+            localRSSI: -66,
+            isUserActivelyTypingOrMoving: false,
+            lastHandoverAt: now.addingTimeInterval(-5.0),
+            now: now
+        ))
+
+        // Accepts politely when idle and non-close after cooldown
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
+            localRSSI: -66,
+            isUserActivelyTypingOrMoving: false,
+            lastHandoverAt: now.addingTimeInterval(-15.0),
+            now: now
+        ))
+
+        // Earlier weak-handover threshold uses max(lock - 2, unlock - 2)
+        XCTAssertEqual(
+            MacLanCoordinator.LanProbePolicy.activeWeakHandoverThreshold(unlockThreshold: -64, lockThreshold: -74),
+            -66
+        )
+        XCTAssertEqual(
+            MacLanCoordinator.LanProbePolicy.activeWeakHandoverThreshold(unlockThreshold: -70, lockThreshold: -68),
+            -70
+        )
+    }
 }
 
 final class MacUpdateManagerTests: XCTestCase {
