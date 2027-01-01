@@ -74,7 +74,7 @@ final class MacUpdateManager: NSObject, ObservableObject {
     @Published var dismissedBannerVersion: String?
     @Published var autoCheckEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(autoCheckEnabled, forKey: "owlock_auto_check_updates")
+            UserDefaults.standard.set(autoCheckEnabled, forKey: OwlockDefaults.Key.autoCheckUpdates)
             if autoCheckEnabled {
                 scheduleAutoCheckIfNeeded(initialDelay: 2.0)
             } else {
@@ -109,8 +109,13 @@ final class MacUpdateManager: NSObject, ObservableObject {
 
     override init() {
         let defaults = UserDefaults.standard
-        self.autoCheckEnabled = defaults.object(forKey: "owlock_auto_check_updates") as? Bool ?? true
-        if let ts = defaults.object(forKey: "owlock_last_update_check_ts") as? TimeInterval, ts > 0 {
+        self.autoCheckEnabled = OwlockDefaults.bool(
+            OwlockDefaults.Key.autoCheckUpdates,
+            default: OwlockDefaults.autoCheckUpdates,
+            in: defaults
+        )
+        let ts = defaults.double(forKey: OwlockDefaults.Key.lastUpdateCheckTs)
+        if ts > 0 {
             self.lastCheckedAt = Date(timeIntervalSince1970: ts)
         }
         super.init()
@@ -229,7 +234,7 @@ final class MacUpdateManager: NSObject, ObservableObject {
 
             let now = Date()
             lastCheckedAt = now
-            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: "owlock_last_update_check_ts")
+            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: OwlockDefaults.Key.lastUpdateCheckTs)
 
             if http.statusCode == 404 {
                 if !silent {
@@ -1158,7 +1163,7 @@ extension MacUpdateManager {
 
         // 若本机尚未创建过信任证书，先弹一次简洁说明框让用户知晓接下来的系统信任密码用途（若已有证书则全静默 0 弹窗直接转正）
         if !hasExistingSigner {
-            let lang = AppLanguage(rawValue: UserDefaults.standard.string(forKey: "owlock_app_language") ?? "") ?? .system
+            let lang = AppLanguage(rawValue: UserDefaults.standard.string(forKey: OwlockDefaults.Key.appLanguage) ?? "") ?? OwlockDefaults.appLanguage
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.alertStyle = .informational

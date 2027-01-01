@@ -24,19 +24,19 @@ final class MacAppController: NSObject, ObservableObject {
     // MARK: - Published State
     @Published var appLanguage: AppLanguage {
         didSet {
-            UserDefaults.standard.set(appLanguage.rawValue, forKey: "owlock_app_language")
+            UserDefaults.standard.set(appLanguage.rawValue, forKey: OwlockDefaults.Key.appLanguage)
             refreshLocalizedEventText()
         }
     }
     @Published var appAppearance: AppAppearance {
         didSet {
-            UserDefaults.standard.set(appAppearance.rawValue, forKey: "owlock_app_appearance")
+            UserDefaults.standard.set(appAppearance.rawValue, forKey: OwlockDefaults.Key.appAppearance)
             applyAppAppearance()
         }
     }
     @Published var singleModeDevices: [SingleModeDevice] = []
     @Published var isAddingSingleDevice: Bool = false
-    @Published var singleFilterPhonesAndWatchesOnly: Bool = true {
+    @Published var singleFilterPhonesAndWatchesOnly: Bool = OwlockDefaults.filterPhonesAndWatchesOnly {
         didSet {
             singleScanner.setFilterPhonesAndWatchesOnly(singleFilterPhonesAndWatchesOnly)
         }
@@ -47,7 +47,7 @@ final class MacAppController: NSObject, ObservableObject {
     static let maxSingleModeDevices = 3
     @Published var isEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(isEnabled, forKey: "owlock_enabled")
+            UserDefaults.standard.set(isEnabled, forKey: OwlockDefaults.Key.unlockEnabled)
             if isEnabled && !isSyncingUnlockToggles && !unlockOnApproach && !unlockOnInput {
                 isSyncingUnlockToggles = true
                 unlockOnApproach = true
@@ -63,7 +63,7 @@ final class MacAppController: NSObject, ObservableObject {
     }
     @Published var unlockOnApproach: Bool {
         didSet {
-            UserDefaults.standard.set(unlockOnApproach, forKey: "owlock_unlock_on_approach")
+            UserDefaults.standard.set(unlockOnApproach, forKey: OwlockDefaults.Key.unlockOnApproach)
             if !isSyncingUnlockToggles && !unlockOnApproach && !unlockOnInput && isEnabled {
                 isSyncingUnlockToggles = true
                 isEnabled = false
@@ -75,7 +75,7 @@ final class MacAppController: NSObject, ObservableObject {
     }
     @Published var unlockOnInput: Bool {
         didSet {
-            UserDefaults.standard.set(unlockOnInput, forKey: "owlock_unlock_on_input")
+            UserDefaults.standard.set(unlockOnInput, forKey: OwlockDefaults.Key.unlockOnInput)
             if !unlockOnInput {
                 pendingWakeRetryUntil = nil
             }
@@ -117,96 +117,96 @@ final class MacAppController: NSObject, ObservableObject {
 
     @Published var rssiThreshold: Double {
         didSet {
-            UserDefaults.standard.set(rssiThreshold, forKey: "owlock_rssi_threshold")
+            UserDefaults.standard.set(rssiThreshold, forKey: OwlockDefaults.Key.unlockRssiThreshold)
         }
     }
     @Published var cooldownSeconds: Double {
         didSet {
-            UserDefaults.standard.set(cooldownSeconds, forKey: "owlock_cooldown")
+            UserDefaults.standard.set(cooldownSeconds, forKey: OwlockDefaults.Key.manualLockCooldown)
             screenMonitor.cooldownSeconds = cooldownSeconds
         }
     }
     @Published var strictManualLock: Bool {
         didSet {
-            UserDefaults.standard.set(strictManualLock, forKey: "owlock_strict_manual_lock")
+            UserDefaults.standard.set(strictManualLock, forKey: OwlockDefaults.Key.strictManualLock)
             screenMonitor.strictManualLock = strictManualLock
         }
     }
     @Published var autoLockOnLeave: Bool {
         didSet {
-            UserDefaults.standard.set(autoLockOnLeave, forKey: "owlock_auto_lock")
+            UserDefaults.standard.set(autoLockOnLeave, forKey: OwlockDefaults.Key.autoLockOnLeave)
             resetAutoLockTracking()
         }
     }
     @Published var lockRssiThreshold: Double {
         didSet {
-            UserDefaults.standard.set(lockRssiThreshold, forKey: "owlock_lock_rssi")
+            UserDefaults.standard.set(lockRssiThreshold, forKey: OwlockDefaults.Key.lockRssiThreshold)
         }
     }
     @Published var autoLockDelaySeconds: Double {
         didSet {
-            UserDefaults.standard.set(autoLockDelaySeconds, forKey: "owlock_auto_lock_delay")
+            UserDefaults.standard.set(autoLockDelaySeconds, forKey: OwlockDefaults.Key.autoLockDelay)
             resetAutoLockTracking()
         }
     }
     @Published var preventLockOnDisplayAssertion: Bool {
         didSet {
-            UserDefaults.standard.set(preventLockOnDisplayAssertion, forKey: "owlock_prevent_lock_display_assertion")
+            UserDefaults.standard.set(preventLockOnDisplayAssertion, forKey: OwlockDefaults.Key.preventLockOnDisplayAssertion)
         }
     }
     @Published var preventLockOnAudioPlayback: Bool {
         didSet {
-            UserDefaults.standard.set(preventLockOnAudioPlayback, forKey: "owlock_prevent_lock_audio")
+            UserDefaults.standard.set(preventLockOnAudioPlayback, forKey: OwlockDefaults.Key.preventLockOnAudioPlayback)
         }
     }
     @Published var pauseMediaOnLeaveLock: Bool {
         didSet {
-            UserDefaults.standard.set(pauseMediaOnLeaveLock, forKey: "owlock_pause_media_on_lock")
+            UserDefaults.standard.set(pauseMediaOnLeaveLock, forKey: OwlockDefaults.Key.pauseMediaOnLeaveLock)
         }
     }
     @Published var leaveAction: LeaveAction {
         didSet {
-            UserDefaults.standard.set(leaveAction.rawValue, forKey: "owlock_leave_action")
+            UserDefaults.standard.set(leaveAction.rawValue, forKey: OwlockDefaults.Key.leaveAction)
         }
     }
     @Published var quietHoursEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(quietHoursEnabled, forKey: "owlock_quiet_hours_enabled")
+            UserDefaults.standard.set(quietHoursEnabled, forKey: OwlockDefaults.Key.quietHoursEnabled)
             updateSingleRssiPollInterval()
         }
     }
     @Published var quietStartHour: Int {
         didSet {
-            UserDefaults.standard.set(quietStartHour, forKey: "owlock_quiet_start_hour")
+            UserDefaults.standard.set(quietStartHour, forKey: OwlockDefaults.Key.quietStartHour)
             updateSingleRssiPollInterval()
         }
     }
     @Published var quietEndHour: Int {
         didSet {
-            UserDefaults.standard.set(quietEndHour, forKey: "owlock_quiet_end_hour")
+            UserDefaults.standard.set(quietEndHour, forKey: OwlockDefaults.Key.quietEndHour)
             updateSingleRssiPollInterval()
         }
     }
     @Published var leaveShortcutName: String {
         didSet {
-            UserDefaults.standard.set(leaveShortcutName, forKey: "owlock_leave_shortcut")
+            UserDefaults.standard.set(leaveShortcutName, forKey: OwlockDefaults.Key.leaveShortcut)
         }
     }
     @Published var returnShortcutName: String {
         didSet {
-            UserDefaults.standard.set(returnShortcutName, forKey: "owlock_return_shortcut")
+            UserDefaults.standard.set(returnShortcutName, forKey: OwlockDefaults.Key.returnShortcut)
         }
     }
     @Published var availableShortcuts: [String] = []
     @Published var unlockStats: UnlockStats = UnlockStats.load()
     @Published var launchAtLogin: Bool = false
     @Published var sudoUnlockEnabled: Bool {
-        didSet { UserDefaults.standard.set(sudoUnlockEnabled, forKey: "owlock_sudo_enabled") }
+        didSet { UserDefaults.standard.set(sudoUnlockEnabled, forKey: OwlockDefaults.Key.sudoUnlockEnabled) }
     }
     @Published var isSudoPamInstalled: Bool = false
     @Published var lanConflictDetectionEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(lanConflictDetectionEnabled, forKey: "owlock_lan_conflict_enabled")
+            UserDefaults.standard.set(lanConflictDetectionEnabled, forKey: OwlockDefaults.Key.lanConflictDetectionEnabled)
             if !lanConflictDetectionEnabled && lanSignalRelayEnabled {
                 lanSignalRelayEnabled = false
             }
@@ -219,7 +219,7 @@ final class MacAppController: NSObject, ObservableObject {
     }
     @Published var lanSignalRelayEnabled: Bool {
         didSet {
-            UserDefaults.standard.set(lanSignalRelayEnabled, forKey: "owlock_lan_relay_enabled")
+            UserDefaults.standard.set(lanSignalRelayEnabled, forKey: OwlockDefaults.Key.lanSignalRelayEnabled)
             if lanSignalRelayEnabled && !lanConflictDetectionEnabled {
                 lanConflictDetectionEnabled = true
             }
@@ -385,30 +385,36 @@ final class MacAppController: NSObject, ObservableObject {
 
     override init() {
         let defaults = UserDefaults.standard
-        self.appLanguage = AppLanguage(rawValue: defaults.string(forKey: "owlock_app_language") ?? "") ?? .system
-        self.appAppearance = AppAppearance(rawValue: defaults.string(forKey: "owlock_app_appearance") ?? "") ?? .system
-        self.isEnabled = defaults.object(forKey: "owlock_enabled") as? Bool ?? true
-        self.unlockOnApproach = defaults.object(forKey: "owlock_unlock_on_approach") as? Bool ?? true
-        self.unlockOnInput = defaults.object(forKey: "owlock_unlock_on_input") as? Bool ?? true
-        self.rssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_rssi_threshold") as? Double ?? -64).rounded()))
-        self.cooldownSeconds = defaults.object(forKey: "owlock_cooldown") as? Double ?? 5
-        self.strictManualLock = defaults.object(forKey: "owlock_strict_manual_lock") as? Bool ?? false
-        self.autoLockOnLeave = defaults.object(forKey: "owlock_auto_lock") as? Bool ?? true
-        self.lockRssiThreshold = min(-48.0, max(-87.0, (defaults.object(forKey: "owlock_lock_rssi") as? Double ?? -74).rounded()))
-        let savedAutoLockDelay = defaults.object(forKey: "owlock_auto_lock_delay") as? Double ?? 5.0
-        self.autoLockDelaySeconds = (savedAutoLockDelay == 6.0) ? 5.0 : savedAutoLockDelay
-        self.preventLockOnDisplayAssertion = defaults.object(forKey: "owlock_prevent_lock_display_assertion") as? Bool ?? false
-        self.preventLockOnAudioPlayback = defaults.object(forKey: "owlock_prevent_lock_audio") as? Bool ?? false
-        self.pauseMediaOnLeaveLock = defaults.object(forKey: "owlock_pause_media_on_lock") as? Bool ?? false
-        self.leaveAction = LeaveAction(rawValue: defaults.string(forKey: "owlock_leave_action") ?? "") ?? .lockAndSleepDisplay
-        self.quietHoursEnabled = defaults.object(forKey: "owlock_quiet_hours_enabled") as? Bool ?? false
-        self.quietStartHour = defaults.object(forKey: "owlock_quiet_start_hour") as? Int ?? 1
-        self.quietEndHour = defaults.object(forKey: "owlock_quiet_end_hour") as? Int ?? 8
-        self.leaveShortcutName = defaults.string(forKey: "owlock_leave_shortcut") ?? ""
-        self.returnShortcutName = defaults.string(forKey: "owlock_return_shortcut") ?? ""
-        self.sudoUnlockEnabled = defaults.object(forKey: "owlock_sudo_enabled") as? Bool ?? false
-        self.lanConflictDetectionEnabled = defaults.object(forKey: "owlock_lan_conflict_enabled") as? Bool ?? false
-        self.lanSignalRelayEnabled = defaults.object(forKey: "owlock_lan_relay_enabled") as? Bool ?? false
+        let k = OwlockDefaults.Key.self
+
+        self.appLanguage = AppLanguage(rawValue: defaults.string(forKey: k.appLanguage) ?? "") ?? OwlockDefaults.appLanguage
+        self.appAppearance = AppAppearance(rawValue: defaults.string(forKey: k.appAppearance) ?? "") ?? OwlockDefaults.appAppearance
+        self.isEnabled = OwlockDefaults.bool(k.unlockEnabled, default: OwlockDefaults.unlockEnabled, in: defaults)
+        self.unlockOnApproach = OwlockDefaults.bool(k.unlockOnApproach, default: OwlockDefaults.unlockOnApproach, in: defaults)
+        self.unlockOnInput = OwlockDefaults.bool(k.unlockOnInput, default: OwlockDefaults.unlockOnInput, in: defaults)
+        self.rssiThreshold = OwlockDefaults.clampRssi(
+            OwlockDefaults.double(k.unlockRssiThreshold, default: OwlockDefaults.unlockRssiThreshold, in: defaults)
+        )
+        self.cooldownSeconds = OwlockDefaults.double(k.manualLockCooldown, default: OwlockDefaults.manualLockCooldownSeconds, in: defaults)
+        self.strictManualLock = OwlockDefaults.bool(k.strictManualLock, default: OwlockDefaults.strictManualLock, in: defaults)
+        self.autoLockOnLeave = OwlockDefaults.bool(k.autoLockOnLeave, default: OwlockDefaults.autoLockOnLeave, in: defaults)
+        self.lockRssiThreshold = OwlockDefaults.clampRssi(
+            OwlockDefaults.double(k.lockRssiThreshold, default: OwlockDefaults.lockRssiThreshold, in: defaults)
+        )
+        let savedAutoLockDelay = OwlockDefaults.double(k.autoLockDelay, default: OwlockDefaults.autoLockDelaySeconds, in: defaults)
+        self.autoLockDelaySeconds = (savedAutoLockDelay == 6.0) ? OwlockDefaults.autoLockDelaySeconds : savedAutoLockDelay
+        self.preventLockOnDisplayAssertion = OwlockDefaults.bool(k.preventLockOnDisplayAssertion, default: OwlockDefaults.preventLockOnDisplayAssertion, in: defaults)
+        self.preventLockOnAudioPlayback = OwlockDefaults.bool(k.preventLockOnAudioPlayback, default: OwlockDefaults.preventLockOnAudioPlayback, in: defaults)
+        self.pauseMediaOnLeaveLock = OwlockDefaults.bool(k.pauseMediaOnLeaveLock, default: OwlockDefaults.pauseMediaOnLeaveLock, in: defaults)
+        self.leaveAction = LeaveAction(rawValue: defaults.string(forKey: k.leaveAction) ?? "") ?? OwlockDefaults.leaveAction
+        self.quietHoursEnabled = OwlockDefaults.bool(k.quietHoursEnabled, default: OwlockDefaults.quietHoursEnabled, in: defaults)
+        self.quietStartHour = OwlockDefaults.int(k.quietStartHour, default: OwlockDefaults.quietStartHour, in: defaults)
+        self.quietEndHour = OwlockDefaults.int(k.quietEndHour, default: OwlockDefaults.quietEndHour, in: defaults)
+        self.leaveShortcutName = OwlockDefaults.string(k.leaveShortcut, default: OwlockDefaults.leaveShortcutName, in: defaults)
+        self.returnShortcutName = OwlockDefaults.string(k.returnShortcut, default: OwlockDefaults.returnShortcutName, in: defaults)
+        self.sudoUnlockEnabled = OwlockDefaults.bool(k.sudoUnlockEnabled, default: OwlockDefaults.sudoUnlockEnabled, in: defaults)
+        self.lanConflictDetectionEnabled = OwlockDefaults.bool(k.lanConflictDetectionEnabled, default: OwlockDefaults.lanConflictDetectionEnabled, in: defaults)
+        self.lanSignalRelayEnabled = OwlockDefaults.bool(k.lanSignalRelayEnabled, default: OwlockDefaults.lanSignalRelayEnabled, in: defaults)
 
         super.init()
 
@@ -995,13 +1001,13 @@ final class MacAppController: NSObject, ObservableObject {
 
     /// 一键拉开解锁与锁屏阈值至安全间隔（8 dB），优先向下调远锁屏线，撞底时再上调解锁线
     func applyRecommendedThresholdGap() {
-        let minSafeGap = 8.0
+        let minSafeGap = OwlockDefaults.recommendedThresholdGap
         let targetLock = (rssiThreshold - minSafeGap).rounded()
-        if targetLock >= -87.0 {
+        if targetLock >= OwlockDefaults.minRssiThreshold {
             lockRssiThreshold = targetLock
         } else {
-            lockRssiThreshold = -87.0
-            rssiThreshold = min(-48.0, (-87.0 + minSafeGap).rounded())
+            lockRssiThreshold = OwlockDefaults.minRssiThreshold
+            rssiThreshold = OwlockDefaults.clampRssi(OwlockDefaults.minRssiThreshold + minSafeGap)
         }
     }
 

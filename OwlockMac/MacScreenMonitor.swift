@@ -107,8 +107,8 @@ final class MacScreenMonitor {
     private var lastManualLockAt: Date?
     private var pendingAutoLeaveLockAt: Date?
     private var strictBlockedLoggedInCurrentLock: Bool = false
-    var cooldownSeconds: TimeInterval = 5.0
-    var strictManualLock: Bool = false
+    var cooldownSeconds: TimeInterval = OwlockDefaults.manualLockCooldownSeconds
+    var strictManualLock: Bool = OwlockDefaults.strictManualLock
 
     private var lastTriggerAt: Date = .distantPast
     private var pollTimer: Timer?

@@ -799,7 +799,7 @@ struct MenuBarView: View {
                             get: { controller.rssiThreshold },
                             set: { controller.rssiThreshold = $0.rounded() }
                         ),
-                        in: -87 ... -48
+                        in: OwlockDefaults.minRssiThreshold ... OwlockDefaults.maxRssiThreshold
                     )
                         .controlSize(.small)
                     HStack {
@@ -866,7 +866,7 @@ struct MenuBarView: View {
                             get: { controller.lockRssiThreshold },
                             set: { controller.lockRssiThreshold = $0.rounded() }
                         ),
-                        in: -87 ... -48
+                        in: OwlockDefaults.minRssiThreshold ... OwlockDefaults.maxRssiThreshold
                     )
                         .controlSize(.small)
                     HStack {
@@ -880,7 +880,7 @@ struct MenuBarView: View {
 
                 if controller.isEnabled {
                     let gap = Int((controller.rssiThreshold - controller.lockRssiThreshold).rounded())
-                    if gap < 6 {
+                    if gap < OwlockDefaults.narrowThresholdGapWarning {
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 10))

@@ -19,6 +19,7 @@
 		80C72447197E752D51E0AF2C /* KeychainHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5896BF83492D770697D4F7BA /* KeychainHelper.swift */; };
 		949C39F6BF1FF9188F9455F2 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F293E6C9F8C051BB4BE26D1 /* MenuBarView.swift */; };
 		9A7D2AB26C1E068E92D965A4 /* MacAppController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 583417D8EA0D680FC6017847 /* MacAppController.swift */; };
+		A23FE291AB8DA4FB8ED9EF71 /* OwlockDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = 736B44780656187313654CFB /* OwlockDefaults.swift */; };
 		AFC6100C99C1BEFE92362AE7 /* MacUpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 392FBE75149ED7E0652D7881 /* MacUpdateManager.swift */; };
 		B0C4D44C17D432C7841AC5A8 /* MenuBarView+Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98D52CDA15A8B1E0858F5FC1 /* MenuBarView+Settings.swift */; };
 		C1D36884FE23FC114CD25CF1 /* MenuBarView+Logs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9AB6B5A9F30D10BDE57ACF /* MenuBarView+Logs.swift */; };
@@ -39,6 +40,7 @@
 		583417D8EA0D680FC6017847 /* MacAppController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAppController.swift; sourceTree = "<group>"; };
 		5896BF83492D770697D4F7BA /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		68E2136B608F66E81FFC3FEF /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		736B44780656187313654CFB /* OwlockDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwlockDefaults.swift; sourceTree = "<group>"; };
 		7FE47CCEA4B352A882DDD4E7 /* OwlockMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OwlockMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		98D52CDA15A8B1E0858F5FC1 /* MenuBarView+Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MenuBarView+Settings.swift"; sourceTree = "<group>"; };
 		9B515108CF7C29E60C460B05 /* SingleModeBLEScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleModeBLEScanner.swift; sourceTree = "<group>"; };
@@ -95,6 +97,7 @@
 				2F293E6C9F8C051BB4BE26D1 /* MenuBarView.swift */,
 				1E9AB6B5A9F30D10BDE57ACF /* MenuBarView+Logs.swift */,
 				98D52CDA15A8B1E0858F5FC1 /* MenuBarView+Settings.swift */,
+				736B44780656187313654CFB /* OwlockDefaults.swift */,
 				9BF07EF0DFA39C34319401F8 /* OwlockDistance.swift */,
 				AE6B7284F83277E0FE08208D /* OwlockMacApp.swift */,
 				9B515108CF7C29E60C460B05 /* SingleModeBLEScanner.swift */,
@@ -191,6 +194,7 @@
 				C1D36884FE23FC114CD25CF1 /* MenuBarView+Logs.swift in Sources */,
 				B0C4D44C17D432C7841AC5A8 /* MenuBarView+Settings.swift in Sources */,
 				949C39F6BF1FF9188F9455F2 /* MenuBarView.swift in Sources */,
+				A23FE291AB8DA4FB8ED9EF71 /* OwlockDefaults.swift in Sources */,
 				CD30A9327BEABD42394803BF /* OwlockDistance.swift in Sources */,
 				79C99A6695A50833745DF134 /* OwlockMacApp.swift in Sources */,
 				7949A3907FA210804813C407 /* SingleModeBLEScanner.swift in Sources */,
