@@ -4,6 +4,15 @@
 
 ---
 
+## [v1.0.38] - 2027-01-03
+
+### 修复
+- **热修 `v1.0.37` 中 iOS 例行 66 秒断链触发 `send_lost` 导致双机同时抢连撞车的回归问题**：
+  - 在 `LanProbePolicy` 新增 `shouldPublishActiveLocalKey`（6 秒例行重连宽限）：首次宣称持主仍严格要求 GATT `.connected`（继续杜绝被动单包虚报），但已处于持主态的钥匙遇到 iOS 例行 `CBErrorDomain:7` 断链（通常 0.6~1.5s 自愈）时，在 6 秒内保持持主宣称不发 `send_lost`，避免瞬间喊醒另一台 Mac 迎头抢连引发长时失联与误锁；主动让渡或真正断流超过 6 秒则照常释放。
+- **单元测试扩展**：新增 `testShouldPublishActiveLocalKeyPreventsGhostHostAndRoutineReconnectCollision`（共 51 项单元测试全部通过）。
+
+---
+
 ## [v1.0.37] - 2027-01-03
 
 ### 修复

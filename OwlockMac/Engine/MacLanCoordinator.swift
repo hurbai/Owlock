@@ -84,6 +84,25 @@ final class MacLanCoordinator {
         /// 同局域网持主对端掉线/重启更新或本机被动让渡过期后的接管宽限期（秒）：
         /// 给本机留足一轮独立扫连时间接管蓝牙，避免对端更新重启瞬间导致本机静默误锁
         static let handoverSilenceLockGraceSeconds: TimeInterval = 10.0
+        /// 已持主钥匙遇到 iOS 例行 ~66s 断链（通常 0.6~1.5s 自愈重连）时，保持 `connected` 宣称不发 `send_lost` 的宽限（秒）
+        static let activeHostReconnectHoldSeconds: TimeInterval = 6.0
+
+        /// 判定某把钥匙是否应列入 Bonjour TXT 的 `activeLocalFingerprints`（`connected=[fp]`）：
+        /// - 本机处于主动让渡态时绝不宣称持主；
+        /// - 首次宣称持主必须真正处于 GATT `.connected` 且近期有本地读数（`<= 12s`），杜绝单包被动广播虚报；
+        /// - 已处于持主态时，在 6 秒重连宽限内保留宣称，避免 0.6s 例行断链瞬间发 `send_lost` 喊醒对端迎头抢连撞车。
+        static func shouldPublishActiveLocalKey(
+            isTargetConnected: Bool,
+            isLanYielded: Bool,
+            wasPreviouslyActive: Bool,
+            secondsSinceLocalSeen: TimeInterval?
+        ) -> Bool {
+            guard !isLanYielded, let age = secondsSinceLocalSeen, age >= 0 else { return false }
+            if isTargetConnected && age <= 12.0 {
+                return true
+            }
+            return wasPreviouslyActive && age <= activeHostReconnectHoldSeconds
+        }
 
         /// 锁屏待解锁端收到对端转发信号时，是否应保持本机 BLE 开放以便自测真实距离
         static func shouldKeepLocalBLEOpenForLockedProbe(

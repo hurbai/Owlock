@@ -573,6 +573,50 @@ final class MacLanCoordinatorTests: XCTestCase {
             allKeysExplicitlyWeak: false
         ))
     }
+
+    func testShouldPublishActiveLocalKeyPreventsGhostHostAndRoutineReconnectCollision() {
+        // Passive single-packet scan (not connected, not previously active) -> must NOT claim active host
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldPublishActiveLocalKey(
+            isTargetConnected: false,
+            isLanYielded: false,
+            wasPreviouslyActive: false,
+            secondsSinceLocalSeen: 0.2
+        ))
+        // Truly connected host with fresh local reading -> publishes active host
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldPublishActiveLocalKey(
+            isTargetConnected: true,
+            isLanYielded: false,
+            wasPreviouslyActive: false,
+            secondsSinceLocalSeen: 1.0
+        ))
+        // Routine 66s iOS idle disconnect (CBErrorDomain:7, 0.4s-5.9s reconnect gap) -> hold active claim, do NOT send_lost
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldPublishActiveLocalKey(
+            isTargetConnected: false,
+            isLanYielded: false,
+            wasPreviouslyActive: true,
+            secondsSinceLocalSeen: 0.4
+        ))
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldPublishActiveLocalKey(
+            isTargetConnected: false,
+            isLanYielded: false,
+            wasPreviouslyActive: true,
+            secondsSinceLocalSeen: 6.0
+        ))
+        // Beyond 6s hold without reconnecting -> drop active claim so peer can take over
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldPublishActiveLocalKey(
+            isTargetConnected: false,
+            isLanYielded: false,
+            wasPreviouslyActive: true,
+            secondsSinceLocalSeen: 6.1
+        ))
+        // Explicitly yielded host -> drops active claim immediately
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldPublishActiveLocalKey(
+            isTargetConnected: false,
+            isLanYielded: true,
+            wasPreviouslyActive: true,
+            secondsSinceLocalSeen: 0.2
+        ))
+    }
 }
 
 final class MacUpdateManagerTests: XCTestCase {

@@ -73,11 +73,16 @@ extension MacAppController {
         for dev in singleModeDevices {
             guard let fp = MacLanCoordinator.fingerprint(for: dev.name) else { continue }
             descriptors.append(.init(id: dev.id, name: dev.name, fingerprint: fp))
-            // 仅当本机确实处于活跃 GATT `.connected` 持主态且近期有真实本地读数时，才在 Bonjour TXT 宣称已连接，
-            // 杜绝被动扫到 1 包广播就虚报 connected 导致对端误让渡停扫
-            if singleScanner.isTargetConnected(dev.id),
-               let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
-               now.timeIntervalSince(localSeen) <= 12.0 {
+            // 首次宣称持主必须真正处于 `.connected` 杜绝单包虚报；
+            // 已处于持主态时保留 6s 例行重连宽限，避免 iOS 66s 断链 0.6s 重连空隙立刻发 send_lost 喊醒对端迎头撞车
+            let localAge = singleKeyStates[dev.id]?.localLastSeenAt.map { now.timeIntervalSince($0) }
+            let isYielded = lanYieldedUntil[dev.id].map { $0 > now } ?? false
+            if MacLanCoordinator.LanProbePolicy.shouldPublishActiveLocalKey(
+                isTargetConnected: singleScanner.isTargetConnected(dev.id),
+                isLanYielded: isYielded,
+                wasPreviouslyActive: lastPublishedActiveLocalFPs.contains(fp),
+                secondsSinceLocalSeen: localAge
+            ) {
                 activeFPs.insert(fp)
             }
         }
