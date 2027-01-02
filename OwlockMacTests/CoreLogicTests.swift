@@ -56,13 +56,21 @@ final class OwlockDistanceAndSmootherTests: XCTestCase {
 
     func testSmootherResetClearsWindowAndHistory() {
         var smoother = RSSISmoother()
+        XCTAssertEqual(smoother.sampleCount, 0)
         _ = smoother.filter(-80)
+        XCTAssertEqual(smoother.sampleCount, 1)
         _ = smoother.filter(-80)
+        XCTAssertEqual(smoother.sampleCount, 2)
         _ = smoother.filter(-80)
+        XCTAssertEqual(smoother.sampleCount, 3)
+        _ = smoother.filter(-78)
+        XCTAssertEqual(smoother.sampleCount, 4)
 
         smoother.reset()
+        XCTAssertEqual(smoother.sampleCount, 0)
         // Immediately after reset, first sample is returned verbatim without smoothing against -80
         XCTAssertEqual(smoother.filter(-58), -58)
+        XCTAssertEqual(smoother.sampleCount, 1)
     }
 }
 
@@ -79,19 +87,107 @@ final class ProximityPolicyTests: XCTestCase {
     func testDeepAndReleaseThresholds() {
         let normal = ProximityPolicy(unlockRssiThreshold: -64, lockRssiThreshold: -74)
         XCTAssertEqual(normal.deepDepartureThreshold, -80)
-        XCTAssertEqual(normal.veryDeepDepartureThreshold, -84)
         XCTAssertEqual(normal.farWeakReleaseThreshold, -82)
 
         // Inverted thresholds: deepDeparture uses min(unlock, lock) - 6
         let inverted = ProximityPolicy(unlockRssiThreshold: -76, lockRssiThreshold: -66)
         XCTAssertEqual(inverted.deepDepartureThreshold, -82)
-        XCTAssertEqual(inverted.veryDeepDepartureThreshold, -82)
         XCTAssertEqual(inverted.farWeakReleaseThreshold, -82)
 
         // Very far lock threshold pushes release below -82
         let farLock = ProximityPolicy(unlockRssiThreshold: -70, lockRssiThreshold: -80)
         XCTAssertEqual(farLock.farWeakReleaseThreshold, -86)
-        XCTAssertEqual(farLock.veryDeepDepartureThreshold, -90)
+    }
+
+    func testShouldInstantHitApproachBlocksFirstPacketEdgeGlitch() {
+        // Post-reset 1st packet right on edge (-64 == target -64) must NOT instant-hit
+        XCTAssertFalse(ProximityPolicy.shouldInstantHitApproach(
+            rawRSSI: -64,
+            filteredRSSI: -64,
+            effectiveRSSI: -64,
+            targetRSSI: -64,
+            sampleCount: 1
+        ))
+        // Post-reset 1st packet slightly above edge (+3 dB < +4 dB) still waits for 2nd packet
+        XCTAssertFalse(ProximityPolicy.shouldInstantHitApproach(
+            rawRSSI: -61,
+            filteredRSSI: -61,
+            effectiveRSSI: -61,
+            targetRSSI: -64,
+            sampleCount: 1
+        ))
+        // Post-reset 1st packet strong near-field (>= target + 4 dB) instant-hits immediately
+        XCTAssertTrue(ProximityPolicy.shouldInstantHitApproach(
+            rawRSSI: -60,
+            filteredRSSI: -60,
+            effectiveRSSI: -60,
+            targetRSSI: -64,
+            sampleCount: 1
+        ))
+        XCTAssertTrue(ProximityPolicy.shouldInstantHitApproach(
+            rawRSSI: -42,
+            filteredRSSI: -42,
+            effectiveRSSI: -42,
+            targetRSSI: -58,
+            sampleCount: 1
+        ))
+        // 2nd packet with both raw and filtered >= target instant-hits cleanly
+        XCTAssertTrue(ProximityPolicy.shouldInstantHitApproach(
+            rawRSSI: -64,
+            filteredRSSI: -64,
+            effectiveRSSI: -64,
+            targetRSSI: -64,
+            sampleCount: 2
+        ))
+        // 2nd packet where filtered lags below target (and effective < target + 4) does NOT instant-hit
+        XCTAssertFalse(ProximityPolicy.shouldInstantHitApproach(
+            rawRSSI: -63,
+            filteredRSSI: -66,
+            effectiveRSSI: -63,
+            targetRSSI: -64,
+            sampleCount: 2
+        ))
+        // 2nd packet where raw dips below target does NOT instant-hit
+        XCTAssertFalse(ProximityPolicy.shouldInstantHitApproach(
+            rawRSSI: -65,
+            filteredRSSI: -64,
+            effectiveRSSI: -64,
+            targetRSSI: -64,
+            sampleCount: 2
+        ))
+    }
+
+    func testShouldResetUnattendedSuppressionRequiresContinuousFiveMinutes() {
+        XCTAssertEqual(ProximityPolicy.unattendedSuppressionResetSilenceSeconds, 300.0)
+
+        // 30s BLE dropout must NOT wipe unattended suppression
+        XCTAssertFalse(ProximityPolicy.shouldResetUnattendedSuppression(
+            continuousSilenceSeconds: 30,
+            suppressedElapsedSeconds: 30
+        ))
+        // Just short of 5 minutes on either side must NOT reset
+        XCTAssertFalse(ProximityPolicy.shouldResetUnattendedSuppression(
+            continuousSilenceSeconds: 299.9,
+            suppressedElapsedSeconds: 300.0
+        ))
+        XCTAssertFalse(ProximityPolicy.shouldResetUnattendedSuppression(
+            continuousSilenceSeconds: 300.0,
+            suppressedElapsedSeconds: 299.9
+        ))
+        // Long pre-lock silence but fresh suppression must NOT reset prematurely
+        XCTAssertFalse(ProximityPolicy.shouldResetUnattendedSuppression(
+            continuousSilenceSeconds: 600.0,
+            suppressedElapsedSeconds: 10.0
+        ))
+        // Both continuous silence and suppression duration >= 300s resets cleanly
+        XCTAssertTrue(ProximityPolicy.shouldResetUnattendedSuppression(
+            continuousSilenceSeconds: 300.0,
+            suppressedElapsedSeconds: 300.0
+        ))
+        XCTAssertTrue(ProximityPolicy.shouldResetUnattendedSuppression(
+            continuousSilenceSeconds: 420.0,
+            suppressedElapsedSeconds: 360.0
+        ))
     }
 
     func testEffectiveApproachUnlockThresholdWithNarrowAndInvertedGaps() {

@@ -12,11 +12,13 @@ public enum OwlockDistance {
 public struct RSSISmoother {
     private var window: [Int] = []
     private var smoothed: Double?
+    public private(set) var sampleCount: Int = 0
 
     public init() {}
 
     /// 快攻慢放滤波：靠近时快速跟进（减少走近解锁延迟），远离或静止时平稳抗抖（防止误锁屏）
     public mutating func filter(_ raw: Int) -> Int {
+        sampleCount += 1
         window.append(raw)
         if window.count > 3 {
             window.removeFirst(window.count - 3)
@@ -44,5 +46,6 @@ public struct RSSISmoother {
     public mutating func reset() {
         window.removeAll()
         smoothed = nil
+        sampleCount = 0
     }
 }

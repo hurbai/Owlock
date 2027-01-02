@@ -20,19 +20,41 @@ struct ProximityPolicy: Equatable, Sendable {
         self.autoLockDelaySeconds = autoLockDelaySeconds
     }
 
+    /// 无人操作自动回锁后，解除临界防循环抑制所需的连续全钥匙静默与抑制持续时长（5 分钟）
+    static let unattendedSuppressionResetSilenceSeconds: TimeInterval = 300.0
+
     /// 判定“已真正远离”的深度离开阈值（比两根滑块中的较远者再低 6 dB）
     var deepDepartureThreshold: Double {
         min(unlockRssiThreshold, lockRssiThreshold) - 6.0
     }
 
-    /// 无人操作自动回锁后解除防循环抑制所需的彻底远离阈值
-    var veryDeepDepartureThreshold: Double {
-        min(lockRssiThreshold - 10.0, -82.0)
-    }
-
     /// 锁屏后主动释放远距离弱连接（方便跨房间另一台 Mac 接管）的信号阈值
     var farWeakReleaseThreshold: Double {
         min(lockRssiThreshold - 6.0, -82.0)
+    }
+
+    /// 仅当所有绑定钥匙均连续静默 >= 5 分钟且抑制本身已生效 >= 5 分钟时，才解除无人操作防循环抑制
+    /// （杜绝 30 秒蓝牙短时断连或 5 秒偶发弱包过早清空防循环保护）
+    static func shouldResetUnattendedSuppression(
+        continuousSilenceSeconds: TimeInterval,
+        suppressedElapsedSeconds: TimeInterval
+    ) -> Bool {
+        continuousSilenceSeconds >= unattendedSuppressionResetSilenceSeconds
+            && suppressedElapsedSeconds >= unattendedSuppressionResetSilenceSeconds
+    }
+
+    /// 走近自动亮屏瞬时命中判定（避免白等 iOS 锁屏 1.05s BLE 连接间隔，同时消除 reset 后首包边缘毛刺误触发）：
+    /// 1) 有效信号明显强于阈值（>= targetRSSI + 4 dB）直接瞬时命中；或
+    /// 2) 平滑器已累计至少 2 个样本，且原始信号与平滑滤波值双双达到阈值。
+    static func shouldInstantHitApproach(
+        rawRSSI: Int,
+        filteredRSSI: Int,
+        effectiveRSSI: Int,
+        targetRSSI: Double,
+        sampleCount: Int
+    ) -> Bool {
+        Double(effectiveRSSI) >= targetRSSI + 4.0
+            || (sampleCount >= 2 && Double(rawRSSI) >= targetRSSI && Double(filteredRSSI) >= targetRSSI)
     }
 
     /// 走近无感解锁动态滞回阈值：

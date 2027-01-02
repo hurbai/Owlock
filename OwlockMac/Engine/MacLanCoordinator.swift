@@ -61,19 +61,19 @@ final class MacLanCoordinator {
 
     /// 同局域网双机「防串台亮屏 + 礼貌交棒测距（probe）」策略（纯函数，便于单元测试锁定边界）：
     /// - 亮屏稳态下维持「一主一从」零抢蓝牙；
-    /// - 锁屏端绝不直接用对端转发信号触发靠近亮屏；当对端信号不贴脸（< -56 dBm）且本机需要确认真实距离时，
+    /// - 锁屏端绝不直接用对端转发信号触发靠近亮屏；当对端信号不贴脸（< -48 dBm）且本机需要确认真实距离时，
     ///   先保持本地 BLE 开放 2 秒（手机亮屏可 0 秒直接并发测距秒解），若仍无本地信号则发轻量 `probe` 请持主端礼貌松手 3.5 秒。
     enum LanProbePolicy {
-        /// 对端信号 >= -56 dBm 视为“贴脸”（人正坐在对端桌前），锁屏本机安静让渡不打扰
-        static let peerCloseEnoughRSSI: Int = -56
+        /// 对端信号 >= -48 dBm 视为“贴脸”（人正紧贴对端键盘 < ~0.35m），锁屏本机安静让渡不打扰
+        static let peerCloseEnoughRSSI: Int = -48
         /// 锁屏探距窗口内先尝试本地 BLE 的时长（秒），超时无本地信号才发 `probe` 请对端松手
         static let probeLocalWaitSeconds: TimeInterval = 2.0
         /// 单轮锁屏探距窗口上限（秒），超时仍未连上则恢复安静让渡，绝不持续抢蓝牙
         static let probeWindowMaxSeconds: TimeInterval = 5.5
         /// 两次 `probe` 请求 / 响应的最小冷却间隔（秒）
-        static let probeCooldownSeconds: TimeInterval = 12.0
-        /// 对端信号相对上次探距时下降达到此幅度（dB），说明人已起身移动，允许发起新一轮探距
-        static let peerDropDeltaForReprobe: Int = 4
+        static let probeCooldownSeconds: TimeInterval = 8.0
+        /// 对端信号相对上次探距时发生双向明显位移（|Δ| >= 4 dB），说明人正在走动，允许发起新一轮探距
+        static let peerShiftDeltaForReprobe: Int = 4
         /// 持主端主动/被动礼貌松手时长（秒），远低于 15~20s 静默锁屏线，绝不导致持主端误锁
         static let politeYieldDurationSeconds: TimeInterval = 3.5
         /// 持主端主动弱信号让贤的连续持续时长（秒）与冷却（秒）
@@ -91,7 +91,7 @@ final class MacLanCoordinator {
             now: Date
         ) -> Bool {
             guard isScreenLocked, isApproachArmed else { return false }
-            // 对端已经贴脸，说明人正坐在对端面前，本机安静让渡
+            // 对端已经贴脸，说明人正紧贴对端面前，本机安静让渡
             if peerRSSI >= peerCloseEnoughRSSI {
                 return false
             }
@@ -103,8 +103,8 @@ final class MacLanCoordinator {
             guard let lastPeer = lastProbePeerRSSI else {
                 return true
             }
-            // 此前已探过且本机较远：仅当对端信号相对上次明显变弱（>= 4 dB）且冷却已过时再探一次，防稳态反复打扰
-            if peerRSSI <= lastPeer - peerDropDeltaForReprobe,
+            // 此前已探过且本机较远：仅当对端信号相对上次发生双向明显变化（|Δ| >= 4 dB）且冷却已过时再探一次，防稳态反复打扰
+            if abs(peerRSSI - lastPeer) >= peerShiftDeltaForReprobe,
                now.timeIntervalSince(lastProbeRequestedAt) >= probeCooldownSeconds {
                 return true
             }
@@ -133,7 +133,7 @@ final class MacLanCoordinator {
             now: Date
         ) -> Bool {
             guard now.timeIntervalSince(lastHandoverAt) >= probeCooldownSeconds else { return false }
-            // 本机用户正敲键盘/动鼠标，或手机已经贴脸（>= -56 dBm），拒绝让渡避免无谓断连
+            // 本机用户正敲键盘/动鼠标，或手机已经贴脸（>= -48 dBm），拒绝让渡避免无谓断连
             if isUserActivelyTypingOrMoving {
                 return false
             }

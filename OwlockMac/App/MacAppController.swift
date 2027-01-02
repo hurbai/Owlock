@@ -62,6 +62,7 @@ final class MacAppController: ObservableObject {
                 pendingWakeRetryUntil = nil
             }
             updateSystemSleepAssertion()
+            updateSingleRssiPollInterval()
             resetAutoLockTracking()
         }
     }
@@ -74,6 +75,7 @@ final class MacAppController: ObservableObject {
                 isSyncingUnlockToggles = false
             }
             updateSystemSleepAssertion()
+            updateSingleRssiPollInterval()
             resetAutoLockTracking()
         }
     }
@@ -322,9 +324,10 @@ final class MacAppController: ObservableObject {
         /// 本轮锁屏期间是否已确认真正远离过（信号持续跌破深度离开线满 3 秒，或蓝牙断连/静默），用于动态滞回防循环
         var hasConfirmedDeepDeparture: Bool = false
         var deepDepartureSince: Date? = nil
-        var veryDeepDepartureSince: Date? = nil
         var approachAwaySince: Date? = nil
         var consecutiveApproachHits: Int = 0
+        /// 锁屏让渡态下纯被动扫描首次达标的时间戳（用于 2.5 秒内二包确认后再接管蓝牙，防止单包远场毛刺抢连）
+        var lastYieldedPassiveHitAt: Date? = nil
         /// 锁屏后本地信号持续极弱的起始时刻，用于自动释放远距离弱连接方便跨房间另一台 Mac 秒连
         var farWeakWhileLockedSince: Date? = nil
         var hasReleasedWeakThisDeparture: Bool = false
@@ -345,6 +348,7 @@ final class MacAppController: ObservableObject {
     var lastApproachUnlockCompletedAt: Date? = nil
     var userInteractedSinceApproachUnlock: Bool = false
     var suppressBorderlineApproachInCurrentLock: Bool = false
+    var unattendedSuppressedAt: Date? = nil
     var systemSleepAssertionID: IOPMAssertionID = 0
     var lastAutoLockDeferLogAt: Date = .distantPast
     var lastQuietHoursSkipLogAt: Date = .distantPast
@@ -540,7 +544,8 @@ final class MacAppController: ObservableObject {
     }
 
     func updateSingleRssiPollInterval() {
-        if screenMonitor.isScreenLocked {
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+        if lockedNow {
             // 夜间免亮屏时段内不触发走近自动亮屏，锁屏蓝牙轮询降频至 3.0s 省电；常规时段保持 1.0s 采样
             singleScanner.setRssiPollInterval(isInActiveQuietHours ? 3.0 : 1.0)
         } else if isPopoverOpen || calibrationPhase != .idle {
@@ -548,6 +553,7 @@ final class MacAppController: ObservableObject {
         } else {
             singleScanner.setRssiPollInterval(3.0)
         }
+        syncLockedYieldedPassiveScan(lockedNow: lockedNow)
     }
 
     /// 更新或重签后二进制 CDHash 发生变化时，在桌面亮屏阶段完成 1 次钥匙串读取并立即由新版重新写入（严格 ACL 归属接管），
@@ -640,6 +646,7 @@ final class MacAppController: ObservableObject {
             logEvent(key: "log.pause.manual", category: .info)
         }
         updateSystemSleepAssertion()
+        updateSingleRssiPollInterval()
         resetAutoLockTracking()
     }
 
@@ -655,6 +662,7 @@ final class MacAppController: ObservableObject {
         setEventText(key: "status.paused_resumes_on_next_lock")
         logEvent(key: "log.pause.until_lock", category: .info)
         updateSystemSleepAssertion()
+        updateSingleRssiPollInterval()
         resetAutoLockTracking()
     }
 
@@ -668,6 +676,7 @@ final class MacAppController: ObservableObject {
         setEventText(key: "status.auto_lock_unlock_resumed")
         logEvent(key: "log.pause.resumed", category: .info)
         updateSystemSleepAssertion()
+        updateSingleRssiPollInterval()
         resetAutoLockTracking()
     }
 
@@ -813,11 +822,14 @@ final class MacAppController: ObservableObject {
         rssiHistory.removeAll()
         wasPhonePresentInCurrentSession = false
         lockedByAutoLeaveAt = nil
+        suppressBorderlineApproachInCurrentLock = false
+        unattendedSuppressedAt = nil
         pendingWakeRetryUntil = nil
         singleWatchdogTimer?.invalidate()
         singleWatchdogTimer = nil
         weakSignalSince = nil
         updateSystemSleepAssertion()
+        updateSingleRssiPollInterval()
         setEventText(key: "status.select_a_nearby_bluetooth_device")
         singleScanner.start()
     }

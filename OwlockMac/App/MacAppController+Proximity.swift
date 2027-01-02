@@ -12,6 +12,9 @@ extension MacAppController {
         singleScanner.onTargetSignal = { [weak self] id, rssi in
             self?.handleSingleModeSignal(deviceId: id, rawRSSI: rssi)
         }
+        singleScanner.onYieldedPassiveSignal = { [weak self] id, rssi in
+            self?.handleYieldedPassiveSignal(deviceId: id, rawRSSI: rssi)
+        }
         singleScanner.onLinkLost = { [weak self] id in
             guard let self else { return }
             let now = Date()
@@ -49,6 +52,16 @@ extension MacAppController {
         }
     }
 
+    /// 同步锁屏局域网让渡态下的纯被动近场监听开关：仅在锁屏 + 走近解锁开启 + 非免打扰 + 非严格手动锁 + 至少一把钥匙已武装时开启
+    func syncLockedYieldedPassiveScan(lockedNow: Bool) {
+        let allow = lockedNow
+            && isApproachUnlockActive
+            && !isInActiveQuietHours
+            && !screenMonitor.isManualLockStrictlyBlocked
+            && singleKeyStates.values.contains(where: { $0.isApproachArmed })
+        singleScanner.setAllowPassiveScanWhileYielded(allow)
+    }
+
     // MARK: - Lock State Transition
 
     func handleLockStateChanged(_ isLocked: Bool) {
@@ -80,6 +93,7 @@ extension MacAppController {
             lastApproachUnlockCompletedAt = nil
             userInteractedSinceApproachUnlock = false
             suppressBorderlineApproachInCurrentLock = wasUnattendedApproachSession
+            unattendedSuppressedAt = wasUnattendedApproachSession ? now : nil
 
             let policy = proximityPolicy
             let wasAutoLeave = lockedByAutoLeaveAt.map { now.timeIntervalSince($0) <= 15.0 } ?? false
@@ -92,9 +106,9 @@ extension MacAppController {
                 state.isApproachArmed = wasAutoLeave || keyAbsent || keyFar
                 state.hasConfirmedDeepDeparture = !wasUnattendedApproachSession && (keyAbsent || keyDeepFar)
                 state.deepDepartureSince = nil
-                state.veryDeepDepartureSince = nil
                 state.approachAwaySince = nil
                 state.consecutiveApproachHits = 0
+                state.lastYieldedPassiveHitAt = nil
                 state.linkLostAt = nil
                 state.farWeakWhileLockedSince = nil
                 state.hasReleasedWeakThisDeparture = false
@@ -115,13 +129,14 @@ extension MacAppController {
         } else {
             lockedByAutoLeaveAt = nil
             suppressBorderlineApproachInCurrentLock = false
+            unattendedSuppressedAt = nil
             for key in singleKeyStates.keys {
                 singleKeyStates[key]?.isApproachArmed = false
                 singleKeyStates[key]?.hasConfirmedDeepDeparture = false
                 singleKeyStates[key]?.deepDepartureSince = nil
-                singleKeyStates[key]?.veryDeepDepartureSince = nil
                 singleKeyStates[key]?.approachAwaySince = nil
                 singleKeyStates[key]?.consecutiveApproachHits = 0
+                singleKeyStates[key]?.lastYieldedPassiveHitAt = nil
                 singleKeyStates[key]?.farWeakWhileLockedSince = nil
                 singleKeyStates[key]?.hasReleasedWeakThisDeparture = false
                 singleKeyStates[key]?.lockedLanProbeWindowStart = nil
@@ -133,6 +148,7 @@ extension MacAppController {
         }
         resetAutoLockTracking()
         updateSingleRssiPollInterval()
+        syncLockedYieldedPassiveScan(lockedNow: isLocked)
     }
 
     // MARK: - Multi-Key Aggregation & Watchdog
@@ -183,6 +199,8 @@ extension MacAppController {
         weakSignalSince = nil
         wasPhonePresentInCurrentSession = false
         lockedByAutoLeaveAt = nil
+        suppressBorderlineApproachInCurrentLock = false
+        unattendedSuppressedAt = nil
         isPhoneConnected = false
 
         let lockedAtLaunch = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
@@ -197,6 +215,7 @@ extension MacAppController {
         singleScanner.setDiscoveringNewDevices(false)
         singleScanner.setTargets(Set(singleModeDevices.map { $0.id }))
         singleScanner.start()
+        syncLockedYieldedPassiveScan(lockedNow: lockedAtLaunch)
         if !singleModeDevices.isEmpty {
             startSingleWatchdog()
             if singleModeDevices.count > 1 {
@@ -250,6 +269,7 @@ extension MacAppController {
             // 跨进/跨出夜间免亮屏时段时自动切换锁屏轮询档位（3.0s <-> 1.0s），无变化时内部直接 O(1) 返回
             updateSingleRssiPollInterval()
             // 每把钥匙独立检测静默/链路超时武装（如手机 A 放桌上充电，手表 B 带走后独立武装，带回 B 即自动亮屏解锁）
+            var armedNewlyEnabled = false
             for dev in singleModeDevices {
                 var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
                 let keySilence = state.lastSeenAt.map { now.timeIntervalSince($0) } ?? 999
@@ -267,19 +287,32 @@ extension MacAppController {
                     state.filteredRSSI = nil
                     state.hasConfirmedDeepDeparture = true
                     state.deepDepartureSince = nil
-                    state.veryDeepDepartureSince = nil
+                    state.lastYieldedPassiveHitAt = nil
                     state.lockedLanProbeWindowStart = nil
                     state.lastLanProbePeerRSSI = nil
                     state.lastLanProbeRequestedAt = .distantPast
-                    suppressBorderlineApproachInCurrentLock = false
                     if !state.isApproachArmed {
                         state.isApproachArmed = true
                         state.approachAwaySince = nil
                         state.consecutiveApproachHits = 0
+                        armedNewlyEnabled = true
                         logEvent(key: "log.approach.key_away", category: .lock, args: [dev.name])
                     }
                 }
                 singleKeyStates[dev.id] = state
+            }
+            if armedNewlyEnabled {
+                syncLockedYieldedPassiveScan(lockedNow: true)
+            }
+            if suppressBorderlineApproachInCurrentLock {
+                let suppressedElapsed = unattendedSuppressedAt.map { now.timeIntervalSince($0) } ?? 0
+                if ProximityPolicy.shouldResetUnattendedSuppression(
+                    continuousSilenceSeconds: freshestSilence,
+                    suppressedElapsedSeconds: suppressedElapsed
+                ) {
+                    suppressBorderlineApproachInCurrentLock = false
+                    unattendedSuppressedAt = nil
+                }
             }
             if freshestSilence >= 30.0 {
                 if isPhoneConnected {
@@ -387,6 +420,7 @@ extension MacAppController {
 
         if !isLanRelay {
             state.localLastSeenAt = now
+            state.lastYieldedPassiveHitAt = nil
             state.lockedLanProbeWindowStart = nil
             if activeLanRelayPeerName != nil {
                 activeLanRelayPeerName = nil
@@ -549,30 +583,15 @@ extension MacAppController {
             state.deepDepartureSince = nil
         }
 
-        // 若本轮处于「无人操作自动回锁」防循环抑制态，仅在真正彻底离开房间（持续极弱满 5 秒或蓝牙静默断开）时才解除抑制
-        if suppressBorderlineApproachInCurrentLock {
-            if Double(filteredRSSI) <= policy.veryDeepDepartureThreshold {
-                if let since = state.veryDeepDepartureSince {
-                    if now.timeIntervalSince(since) >= 5.0 {
-                        suppressBorderlineApproachInCurrentLock = false
-                        state.hasConfirmedDeepDeparture = true
-                        state.veryDeepDepartureSince = nil
-                    }
-                } else {
-                    state.veryDeepDepartureSince = now
-                }
-            } else {
-                state.veryDeepDepartureSince = nil
-            }
-        }
-
         if !state.isApproachArmed {
+            var armedNewlyEnabled = false
             if Double(effectiveRSSI) <= policy.effectiveApproachAwayThreshold {
                 if let since = state.approachAwaySince {
                     if now.timeIntervalSince(since) >= autoLockDelaySeconds {
                         state.isApproachArmed = true
                         state.approachAwaySince = nil
                         state.consecutiveApproachHits = 0
+                        armedNewlyEnabled = true
                         logEvent(key: "log.approach.key_sustained_away", category: .lock, args: [device.name, String(effectiveRSSI)])
                     }
                 } else {
@@ -582,6 +601,9 @@ extension MacAppController {
                 state.approachAwaySince = nil
             }
             singleKeyStates[device.id] = state
+            if armedNewlyEnabled {
+                syncLockedYieldedPassiveScan(lockedNow: true)
+            }
             return
         }
 
@@ -609,11 +631,16 @@ extension MacAppController {
                 singleKeyStates[device.id] = state
                 return
             }
-            // 瞬时命中条件（避免白等 iOS 锁屏 1.05s BLE 连接间隔）：
+            // 瞬时命中条件（避免白等 iOS 锁屏 1.05s BLE 连接间隔，同时阻止 smoother.reset() 后首包边缘毛刺误触发）：
             // 1) 信号超过阈值 +4 dB；或
-            // 2) 原始信号与多包平滑滤波值双双达到阈值（已经过多包滤波证实，绝非单包毛刺）
-            let instantHit = Double(effectiveRSSI) >= targetRSSI + 4.0
-                || (Double(rawRSSI) >= targetRSSI && Double(filteredRSSI) >= targetRSSI)
+            // 2) 平滑器已累计 >= 2 包，且原始信号与平滑滤波值双双达到阈值
+            let instantHit = ProximityPolicy.shouldInstantHitApproach(
+                rawRSSI: rawRSSI,
+                filteredRSSI: filteredRSSI,
+                effectiveRSSI: effectiveRSSI,
+                targetRSSI: targetRSSI,
+                sampleCount: state.smoother.sampleCount
+            )
             state.consecutiveApproachHits += instantHit ? 2 : 1
             if state.consecutiveApproachHits == 1 {
                 singleKeyStates[device.id] = state
@@ -624,10 +651,11 @@ extension MacAppController {
                     singleKeyStates[key]?.isApproachArmed = false
                     singleKeyStates[key]?.hasConfirmedDeepDeparture = false
                     singleKeyStates[key]?.deepDepartureSince = nil
-                    singleKeyStates[key]?.veryDeepDepartureSince = nil
                     singleKeyStates[key]?.approachAwaySince = nil
                     singleKeyStates[key]?.consecutiveApproachHits = 0
+                    singleKeyStates[key]?.lastYieldedPassiveHitAt = nil
                 }
+                syncLockedYieldedPassiveScan(lockedNow: true)
 
                 let saverActive = screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()
                 pendingWakeReason = saverActive ? "approach_screensaver" : "approach_wake"

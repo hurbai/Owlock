@@ -7,12 +7,15 @@ import IOBluetooth
 final class SingleModeBLEScanner: NSObject {
     var onDevicesUpdated: (([SingleModeDevice]) -> Void)?
     var onTargetSignal: ((UUID, Int) -> Void)?
+    /// 锁屏且钥匙处于局域网让渡态时，被动扫描捕获到的近场广播回调（绝不触发 cm.connect，由上层确认近场后再接管）
+    var onYieldedPassiveSignal: ((UUID, Int) -> Void)?
     /// 主动连接因「链路超时」断开（设备真的走出范围，而非 iOS 每 68 秒的常规空闲回收）时触发
     var onLinkLost: ((UUID) -> Void)?
 
     private(set) var targetDeviceIds: Set<UUID> = []
     /// 已由同局域网其他 Mac 接管蓝牙连接并通过局域网实时共享信号的钥匙 ID（本机暂停对其 cm.connect，彻底杜绝双 Mac 互抢蓝牙导致双双掉线）
     private(set) var lanYieldedTargetIds: Set<UUID> = []
+    private var allowPassiveScanWhileYielded: Bool = false
     private(set) var isDiscoveringNewDevices: Bool = false
     private(set) var filterPhonesAndWatchesOnly: Bool = true
 
@@ -169,6 +172,13 @@ final class SingleModeBLEScanner: NSObject {
         }
     }
 
+    /// 锁屏待走近唤醒期间允许在局域网让渡态下保持纯被动扫描（零 cm.connect 争抢）；亮屏桌面自动关闭以节省射频与 CPU
+    func setAllowPassiveScanWhileYielded(_ enabled: Bool) {
+        guard allowPassiveScanWhileYielded != enabled else { return }
+        allowPassiveScanWhileYielded = enabled
+        syncScanState()
+    }
+
     private func refreshBluetoothComputerNamesIfNeeded() {
         let now = Date()
         guard now.timeIntervalSince(lastComputerCacheRefreshAt) >= 30.0 else { return }
@@ -211,11 +221,12 @@ final class SingleModeBLEScanner: NSObject {
         )
     }
 
-    /// 所有已绑定钥匙均已建立主动连接（或正由同局域网对端代持共享）且未在添加新设备时，暂停泛扫描以节省蓝牙射频与 CPU
+    /// 所有已绑定钥匙均已建立主动连接（或正由同局域网对端代持且无需锁屏近场被动监听）且未在添加新设备时，暂停泛扫描以节省蓝牙射频与 CPU
     private func syncScanState() {
         guard isActive, let cm = centralManager, cm.state == .poweredOn else { return }
         let allSatisfied = !targetDeviceIds.isEmpty && targetDeviceIds.allSatisfy {
-            activePeripherals[$0]?.state == .connected || lanYieldedTargetIds.contains($0)
+            activePeripherals[$0]?.state == .connected
+                || (lanYieldedTargetIds.contains($0) && !allowPassiveScanWhileYielded)
         }
         if allSatisfied && !isDiscoveringNewDevices {
             if cm.isScanning {
@@ -491,16 +502,20 @@ final class SingleModeBLEScanner: NSObject {
         rssiPollTimer = Timer.scheduledTimer(withTimeInterval: rssiPollInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.isActive else { return }
-                var anyDisconnected = false
+                var anyNeedsScan = false
                 for id in self.targetDeviceIds {
                     if let p = self.activePeripherals[id], p.state == .connected {
                         p.readRSSI()
+                    } else if self.lanYieldedTargetIds.contains(id) {
+                        if self.allowPassiveScanWhileYielded {
+                            anyNeedsScan = true
+                        }
                     } else {
-                        anyDisconnected = true
+                        anyNeedsScan = true
                         self.connectToTargetIfPossible(id: id)
                     }
                 }
-                if anyDisconnected {
+                if anyNeedsScan {
                     self.beginScan()
                 }
             }
@@ -658,6 +673,18 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
                 }
                 return
             }
+            if self.lanYieldedTargetIds.contains(id) {
+                self.connectTimeoutTimers[id]?.invalidate()
+                self.connectTimeoutTimers.removeValue(forKey: id)
+                self.reconnectTimers[id]?.invalidate()
+                self.reconnectTimers.removeValue(forKey: id)
+                self.connectingSince.removeValue(forKey: id)
+                self.activePeripherals.removeValue(forKey: id)
+                peripheral.delegate = nil
+                central.cancelPeripheralConnection(peripheral)
+                self.syncScanState()
+                return
+            }
             self.finishModelProbe(id: id)
             self.connectTimeoutTimers[id]?.invalidate()
             self.connectTimeoutTimers.removeValue(forKey: id)
@@ -688,6 +715,10 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
                 self.rssiPollTimer?.invalidate()
                 self.rssiPollTimer = nil
             }
+            if self.lanYieldedTargetIds.contains(id) {
+                self.syncScanState()
+                return
+            }
             // 设备在房间边缘时握手加密超时属于常态：静默回退被动扫描不落盘，并按 1s → 2s → 3s 温和重连（不再留 10s 盲区）
             let attempts = (self.consecutiveConnectTimeouts[id] ?? 0) + 1
             self.consecutiveConnectTimeouts[id] = attempts
@@ -714,6 +745,10 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
             if !self.activePeripherals.values.contains(where: { $0.state == .connected }) {
                 self.rssiPollTimer?.invalidate()
                 self.rssiPollTimer = nil
+            }
+            if self.lanYieldedTargetIds.contains(id) {
+                self.syncScanState()
+                return
             }
             // iOS 周期性主动断开属于正常省电行为，静默 0.6s 快速重连不落盘；
             // 仅在链路超时断开（设备确实远离）时保持 1.5s 重连并通知离桌检测
@@ -762,6 +797,10 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
 
             if self.targetDeviceIds.contains(id) {
                 if self.lanYieldedTargetIds.contains(id) {
+                    if self.allowPassiveScanWhileYielded {
+                        self.peripheralCache[id] = peripheral
+                        self.onYieldedPassiveSignal?(id, rssiVal)
+                    }
                     return
                 }
                 self.peripheralCache[id] = peripheral

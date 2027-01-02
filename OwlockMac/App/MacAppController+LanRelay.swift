@@ -130,6 +130,7 @@ extension MacAppController {
                     singleKeyStates[dev.id] = state
                 } else if rssi >= MacLanCoordinator.LanProbePolicy.peerCloseEnoughRSSI {
                     state.lockedLanProbeWindowStart = nil
+                    state.lastLanProbePeerRSSI = rssi
                     singleKeyStates[dev.id] = state
                 }
                 if lanYieldedUntil[dev.id] == nil {
@@ -197,7 +198,7 @@ extension MacAppController {
     }
 
     /// 收到锁屏对端的礼貌探距请求（`probe`）：
-    /// 若本机当前不处于贴脸态（< -56 dBm）且用户未正在敲键鼠，则礼貌松手 3.5 秒并广播 `yield` 让锁屏端立刻测距，
+    /// 若本机当前不处于贴脸态（< -48 dBm）且用户未正在敲键鼠，则礼貌松手 3.5 秒并广播 `yield` 让锁屏端立刻测距，
     /// 3.5 秒远低于亮屏 15~20s 静默锁屏线，绝不会导致本机误锁。
     func handleLanPeerRequestedBLEProbe(fingerprint: String, peerHostName: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
@@ -231,6 +232,55 @@ extension MacAppController {
         if yieldChanged {
             refreshLanYieldedTargets(now: now)
         }
+    }
+
+    /// 锁屏且钥匙处于局域网让渡态时，被动扫描收到本机近场广播的处理入口：
+    /// 弱包直接忽略（绝不触发 cm.connect 或干扰对端）；仅在强近场（>= targetRSSI + 4 dB）或 2.5 秒内连收两包达标时，
+    /// 解除让渡并转入标准本机 BLE 测距与解锁管线，彻底解决「手机就在本机旁却因让渡死锁无法解锁」问题。
+    func handleYieldedPassiveSignal(deviceId: UUID, rawRSSI: Int) {
+        let now = Date()
+        let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+        guard lockedNow,
+              isApproachUnlockActive,
+              hasActivePairedDevice,
+              hasPassword,
+              !isInActiveQuietHours,
+              !screenMonitor.isManualLockStrictlyBlocked,
+              screenMonitor.remainingCooldownSeconds <= 0,
+              var state = singleKeyStates[deviceId],
+              state.isApproachArmed else {
+            return
+        }
+
+        let targetRSSI = proximityPolicy.effectiveApproachUnlockThreshold(
+            hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture,
+            suppressedBorderline: suppressBorderlineApproachInCurrentLock
+        )
+        guard Double(rawRSSI) >= targetRSSI else {
+            if state.lastYieldedPassiveHitAt != nil {
+                state.lastYieldedPassiveHitAt = nil
+                singleKeyStates[deviceId] = state
+            }
+            return
+        }
+
+        let isStrongInstant = Double(rawRSSI) >= targetRSSI + 4.0
+        let isSecondHitWithinWindow = state.lastYieldedPassiveHitAt.map {
+            now.timeIntervalSince($0) <= 2.5
+        } ?? false
+
+        guard isStrongInstant || isSecondHitWithinWindow else {
+            state.lastYieldedPassiveHitAt = now
+            singleKeyStates[deviceId] = state
+            return
+        }
+
+        state.lastYieldedPassiveHitAt = nil
+        state.lastLanProbePeerRSSI = nil
+        singleKeyStates[deviceId] = state
+        lanYieldedUntil.removeValue(forKey: deviceId)
+        refreshLanYieldedTargets(now: now)
+        handleSingleModeSignal(deviceId: deviceId, rawRSSI: rawRSSI, isLanRelay: false)
     }
 
     func refreshLanYieldedTargets(now: Date = Date()) {
