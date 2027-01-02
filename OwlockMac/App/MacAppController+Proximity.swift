@@ -19,8 +19,10 @@ extension MacAppController {
             guard let self else { return }
             let now = Date()
             if let yieldUntil = self.lanYieldedUntil[id], yieldUntil > now {
+                DebugTrace.shared.log("BLE", "on_link_lost_ignored_yielded id=\(DebugTrace.shortId(id))")
                 return
             }
+            DebugTrace.shared.log("BLE", "on_link_lost id=\(DebugTrace.shortId(id))")
             var state = self.singleKeyStates[id] ?? SingleKeySignalState()
             state.linkLostAt = now
             self.singleKeyStates[id] = state
@@ -119,6 +121,10 @@ extension MacAppController {
                 if state.isApproachArmed { anyArmed = true }
             }
             lockedByAutoLeaveAt = nil
+            DebugTrace.shared.log(
+                "LOCK",
+                "locked wasAutoLeave=\(wasAutoLeave) unattendedSuppressed=\(wasUnattendedApproachSession) anyArmed=\(anyArmed) unlock=\(Int(rssiThreshold)) lock=\(Int(lockRssiThreshold))"
+            )
             if isApproachUnlockActive {
                 if wasUnattendedApproachSession {
                     logEvent(key: "log.approach.unattended_suppressed", category: .info)
@@ -127,6 +133,7 @@ extension MacAppController {
                 }
             }
         } else {
+            DebugTrace.shared.log("LOCK", "unlocked")
             lockedByAutoLeaveAt = nil
             suppressBorderlineApproachInCurrentLock = false
             unattendedSuppressedAt = nil
@@ -278,7 +285,12 @@ extension MacAppController {
                     let recoveryInterval: TimeInterval = (keySilence < 30.0) ? 6.0 : 20.0
                     if now.timeIntervalSince(state.lastRecoveryAttemptAt) >= recoveryInterval {
                         state.lastRecoveryAttemptAt = now
-                        singleScanner.recoverTarget(id: dev.id, forceReconnect: keySilence >= 8.0)
+                        let force = keySilence >= 8.0
+                        DebugTrace.shared.log(
+                            "WATCHDOG",
+                            "locked_recover id=\(DebugTrace.shortId(dev.id)) silence=\(String(format: "%.1f", keySilence))s force=\(force) yielded=\(lanYieldedUntil[dev.id] != nil)"
+                        )
+                        singleScanner.recoverTarget(id: dev.id, forceReconnect: force)
                     }
                 }
                 let keyLinkLost = state.linkLostAt.map { now.timeIntervalSince($0) >= autoLockDelaySeconds } ?? false
@@ -296,6 +308,10 @@ extension MacAppController {
                         state.approachAwaySince = nil
                         state.consecutiveApproachHits = 0
                         armedNewlyEnabled = true
+                        DebugTrace.shared.log(
+                            "WATCHDOG",
+                            "locked_armed id=\(DebugTrace.shortId(dev.id)) silence=\(String(format: "%.1f", keySilence))s linkLost=\(keyLinkLost)"
+                        )
                         logEvent(key: "log.approach.key_away", category: .lock, args: [dev.name])
                     }
                 }
@@ -310,6 +326,10 @@ extension MacAppController {
                     continuousSilenceSeconds: freshestSilence,
                     suppressedElapsedSeconds: suppressedElapsed
                 ) {
+                    DebugTrace.shared.log(
+                        "WATCHDOG",
+                        "unattended_suppression_reset silence=\(String(format: "%.1f", freshestSilence))s elapsed=\(String(format: "%.1f", suppressedElapsed))s"
+                    )
                     suppressBorderlineApproachInCurrentLock = false
                     unattendedSuppressedAt = nil
                 }
@@ -351,6 +371,10 @@ extension MacAppController {
                     if now.timeIntervalSince(state.lastRecoveryAttemptAt) >= recoveryInterval {
                         state.lastRecoveryAttemptAt = now
                         singleKeyStates[dev.id] = state
+                        DebugTrace.shared.log(
+                            "WATCHDOG",
+                            "unlocked_recover id=\(DebugTrace.shortId(dev.id)) silence=\(String(format: "%.1f", keySilence))s limit=\(String(format: "%.1f", silenceLimit))s yielded=\(lanYieldedUntil[dev.id] != nil)"
+                        )
                         singleScanner.recoverTarget(id: dev.id, forceReconnect: true)
                     }
                 }
@@ -408,8 +432,10 @@ extension MacAppController {
         if !isLanRelay,
            let lastLocal = state.localLastSeenAt,
            now.timeIntervalSince(lastLocal) > 5.0 {
+            DebugTrace.shared.log("SIG", "smoother_reset_local_return id=\(DebugTrace.shortId(deviceId)) raw=\(rawRSSI)")
             state.smoother.reset()
         } else if !isLanRelay, state.localLastSeenAt == nil, state.filteredRSSI != nil {
+            DebugTrace.shared.log("SIG", "smoother_reset_first_local id=\(DebugTrace.shortId(deviceId)) raw=\(rawRSSI)")
             state.smoother.reset()
         }
         let filteredRSSI = state.smoother.filter(rawRSSI)
@@ -417,6 +443,13 @@ extension MacAppController {
         state.filteredRSSI = filteredRSSI
         state.lastSeenAt = now
         let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
+
+        DebugTrace.shared.logThrottled(
+            key: "sig.\(deviceId).\(isLanRelay ? "lan" : "loc").\(lockedNow ? "L" : "U")",
+            minInterval: lockedNow ? 3.0 : 6.0,
+            category: "SIG",
+            "id=\(DebugTrace.shortId(deviceId)) src=\(isLanRelay ? "lan" : "local") locked=\(lockedNow) raw=\(rawRSSI) filt=\(filteredRSSI) n=\(state.smoother.sampleCount) armed=\(state.isApproachArmed) deep=\(state.hasConfirmedDeepDeparture) supp=\(suppressBorderlineApproachInCurrentLock)"
+        )
 
         if !isLanRelay {
             state.localLastSeenAt = now
@@ -450,6 +483,10 @@ extension MacAppController {
                             state.weakForLanHandoverSince = nil
                             state.lastLanHandoverAt = now
                             lastLanHandoverTransitionAt = now
+                            DebugTrace.shared.log(
+                                "LAN",
+                                "active_weak_handover_yield id=\(DebugTrace.shortId(deviceId)) filt=\(filteredRSSI) < thresh=\(Int(handoverThreshold))"
+                            )
                             lanCoordinator.publishLocalKeyYield(fingerprint: fp)
                             lanYieldedUntil[deviceId] = now.addingTimeInterval(MacLanCoordinator.LanProbePolicy.politeYieldDurationSeconds)
                             refreshLanYieldedTargets(now: now)
@@ -499,6 +536,7 @@ extension MacAppController {
            (isApproachUnlockActive && state.isApproachArmed) || pendingWakeRetryUntil != nil,
            now.timeIntervalSince(state.lastTrendProbeAt) >= 0.8 {
             state.lastTrendProbeAt = now
+            DebugTrace.shared.log("SIG", "trend_probe id=\(DebugTrace.shortId(deviceId)) prev=\(prev) raw=\(rawRSSI) -> readRSSI(0.5s)")
             singleScanner.readRSSISoon(after: 0.5, for: deviceId)
         }
 
@@ -573,8 +611,12 @@ extension MacAppController {
         // 深度离开判定去毛刺：需平滑信号持续跌破深度离开线满 3 秒，才确认人已真正远离（防单包毛刺提前解除滞回保护）
         if Double(filteredRSSI) <= policy.deepDepartureThreshold {
             if let since = state.deepDepartureSince {
-                if now.timeIntervalSince(since) >= 3.0 {
+                if !state.hasConfirmedDeepDeparture && now.timeIntervalSince(since) >= 3.0 {
                     state.hasConfirmedDeepDeparture = true
+                    DebugTrace.shared.log(
+                        "APPROACH",
+                        "deep_departure_confirmed id=\(DebugTrace.shortId(device.id)) filt=\(filteredRSSI) <= \(Int(policy.deepDepartureThreshold))"
+                    )
                 }
             } else {
                 state.deepDepartureSince = now
@@ -609,6 +651,12 @@ extension MacAppController {
 
         // 防跨机串台亮屏：「靠近自动亮屏」仅认本机真实 BLE 测距；对端局域网信号只用于亮屏防误锁、离桌同步与主动触碰键鼠秒解
         guard !isLanRelay else {
+            DebugTrace.shared.logThrottled(
+                key: "approach.lan.\(device.id)",
+                minInterval: 4.0,
+                category: "APPROACH",
+                "skip id=\(DebugTrace.shortId(device.id)) reason=lan_relay eff=\(effectiveRSSI)"
+            )
             state.consecutiveApproachHits = 0
             singleKeyStates[device.id] = state
             return
@@ -617,6 +665,12 @@ extension MacAppController {
         // 严格手动锁屏模式或冷却期内暂不触发
         guard !screenMonitor.isManualLockStrictlyBlocked,
               screenMonitor.remainingCooldownSeconds <= 0 else {
+            DebugTrace.shared.logThrottled(
+                key: "approach.guard.\(device.id)",
+                minInterval: 3.0,
+                category: "APPROACH",
+                "skip id=\(DebugTrace.shortId(device.id)) reason=strict_or_cooldown strict=\(screenMonitor.isManualLockStrictlyBlocked) cd=\(String(format: "%.1f", screenMonitor.remainingCooldownSeconds))s"
+            )
             singleKeyStates[device.id] = state
             return
         }
@@ -627,6 +681,12 @@ extension MacAppController {
         )
         if Double(effectiveRSSI) >= targetRSSI {
             if isApproachBlockedByQuietHours() {
+                DebugTrace.shared.logThrottled(
+                    key: "approach.quiet.\(device.id)",
+                    minInterval: 10.0,
+                    category: "APPROACH",
+                    "skip id=\(DebugTrace.shortId(device.id)) reason=quiet_hours eff=\(effectiveRSSI) target=\(Int(targetRSSI))"
+                )
                 state.consecutiveApproachHits = 0
                 singleKeyStates[device.id] = state
                 return
@@ -643,9 +703,17 @@ extension MacAppController {
             )
             state.consecutiveApproachHits += instantHit ? 2 : 1
             if state.consecutiveApproachHits == 1 {
+                DebugTrace.shared.log(
+                    "APPROACH",
+                    "hit1_wait_confirm id=\(DebugTrace.shortId(device.id)) raw=\(rawRSSI) filt=\(filteredRSSI) eff=\(effectiveRSSI) target=\(Int(targetRSSI)) n=\(state.smoother.sampleCount)"
+                )
                 singleKeyStates[device.id] = state
                 singleScanner.readRSSISoon(after: 0.3, for: device.id)
             } else if state.consecutiveApproachHits >= 2 {
+                DebugTrace.shared.log(
+                    "APPROACH",
+                    "trigger_unlock id=\(DebugTrace.shortId(device.id)) raw=\(rawRSSI) filt=\(filteredRSSI) eff=\(effectiveRSSI) target=\(Int(targetRSSI)) instant=\(instantHit) n=\(state.smoother.sampleCount) deep=\(state.hasConfirmedDeepDeparture) supp=\(suppressBorderlineApproachInCurrentLock)"
+                )
                 // 消费本轮所有钥匙的武装状态，防止另一把钥匙在解锁瞬间重复触发
                 for key in singleKeyStates.keys {
                     singleKeyStates[key]?.isApproachArmed = false
@@ -662,6 +730,12 @@ extension MacAppController {
                 performSingleModeUnlock(rssi: effectiveRSSI, deviceName: device.name, isApproachWake: true)
             }
         } else {
+            DebugTrace.shared.logThrottled(
+                key: "approach.below.\(device.id)",
+                minInterval: 3.0,
+                category: "APPROACH",
+                "skip id=\(DebugTrace.shortId(device.id)) reason=below_target raw=\(rawRSSI) filt=\(filteredRSSI) eff=\(effectiveRSSI) target=\(Int(targetRSSI)) deep=\(state.hasConfirmedDeepDeparture) supp=\(suppressBorderlineApproachInCurrentLock)"
+            )
             state.consecutiveApproachHits = 0
             singleKeyStates[device.id] = state
         }
@@ -727,6 +801,10 @@ extension MacAppController {
     func handleWakeAttempt(reason: String) {
         guard isInputUnlockActive, !screenMonitor.isManualLockStrictlyBlocked else { return }
         let freshBest = bestFreshEffectiveSingleKey(maxAge: 6.0)
+        DebugTrace.shared.log(
+            "WAKE",
+            "attempt reason=\(reason) freshBest=\(freshBest.map { String($0.rssi) } ?? "nil") thresh=\(Int(rssiThreshold)) yielded=\(lanYieldedUntil.count)"
+        )
         let signalArg = freshBest.map { "\($0.rssi) dBm" } ?? "@log.wake.signal_none"
         logEvent(key: "log.wake.detected", category: .info, args: [reason, signalArg])
         guard !singleModeDevices.isEmpty else {

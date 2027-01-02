@@ -84,6 +84,7 @@
 "logs.clear_logs" = "清空日誌";
 "logs.key" = "關鍵記錄";
 "logs.no_recent_events" = "暫無執行記錄";
+"logs.open_debug_log_file" = "打開詳細除錯日誌 (mac_debug.log)";
 "logs.open_raw_log_file" = "打開原日誌檔案";
 "logs.quit_owlock" = "結束 Owlock";
 "logs.refresh" = "重新整理日誌";
@@ -186,6 +187,8 @@
 "settings.checks_at_most_once_per" = "開啟後每天最多靜默檢查一次；關閉後僅手動點擊時聯網";
 "settings.copy" = "複製指令";
 "settings.current_mac_login_password" = "輸入目前 Mac 登入密碼";
+"settings.debug_trace_logging" = "詳細除錯日誌";
+"settings.debug_trace_logging_hint" = "排查藍牙與多機延遲用，寫入獨立 mac_debug.log（絕不記錄密碼）";
 "settings.delete" = "刪除";
 "settings.delete_2" = "確認刪除";
 "settings.detect_other_macs_on_lan" = "透過 Bonjour 發現同區域網路綁定同一裝置的其他 Mac 並提醒";

@@ -84,6 +84,12 @@ extension MacAppController {
             let localRSSI = hasFreshLocalBLE ? (state.filteredRSSI ?? state.rawRSSI) : nil
             // 若本机本地蓝牙已断流，或双方同时连上但对端明显更近（>= +4 dB）或仲裁由对端持主，则采用对端信号
             if hasFreshLocalBLE && !lanCoordinator.shouldYieldBLE(localRSSI: localRSSI, peerRSSI: rssi, toPeerId: peerId) {
+                DebugTrace.shared.logThrottled(
+                    key: "lan.keep_local.\(dev.id)",
+                    minInterval: 5.0,
+                    category: "LAN",
+                    "keep_local id=\(DebugTrace.shortId(dev.id)) local=\(localRSSI.map(String.init) ?? "nil") peer=\(peerHostName)(\(rssi))"
+                )
                 continue
             }
 
@@ -100,6 +106,10 @@ extension MacAppController {
             if keepLocalOpenForProbe {
                 if state.lockedLanProbeWindowStart == nil {
                     state.lockedLanProbeWindowStart = now
+                    DebugTrace.shared.log(
+                        "LAN",
+                        "probe_window_open id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) peerRSSI=\(rssi) lastProbePeer=\(state.lastLanProbePeerRSSI.map(String.init) ?? "nil")"
+                    )
                 }
                 // 保持本机 BLE 开放以便自测真实距离（若此前在让渡态，立刻解除并唤起本地蓝牙）
                 if lanYieldedUntil.removeValue(forKey: dev.id) != nil {
@@ -115,12 +125,14 @@ extension MacAppController {
                 ) {
                     state.lastLanProbeRequestedAt = now
                     state.lastLanProbePeerRSSI = rssi
+                    DebugTrace.shared.log("LAN", "probe_sent id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) peerRSSI=\(rssi)")
                     lanCoordinator.requestPeerBLEProbe(fingerprint: fingerprint, toPeerId: peerId)
                 }
                 singleKeyStates[dev.id] = state
             } else {
                 // 探距窗口刚结束仍未连上，或对端本就贴脸/刚完成仲裁让渡：记录当前对端信号并安静让渡，绝不抢蓝牙
                 if state.lockedLanProbeWindowStart != nil {
+                    DebugTrace.shared.log("LAN", "probe_window_end_yield id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) peerRSSI=\(rssi)")
                     state.lockedLanProbeWindowStart = nil
                     state.lastLanProbePeerRSSI = rssi
                     singleKeyStates[dev.id] = state
@@ -135,6 +147,7 @@ extension MacAppController {
                 }
                 if lanYieldedUntil[dev.id] == nil {
                     yieldChanged = true
+                    DebugTrace.shared.log("LAN", "yield_enter id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) peerRSSI=\(rssi) locked=\(lockedNow)")
                 }
                 lanYieldedUntil[dev.id] = now.addingTimeInterval(5.5)
             }
@@ -166,6 +179,7 @@ extension MacAppController {
             // 改为立即解除蓝牙让渡并唤醒本机真实 BLE 接管；若手机确已离桌，本机常规静默超时会自然锁屏。
         }
         if !resumedIds.isEmpty {
+            DebugTrace.shared.log("LAN", "peer_lost peer=\(peerHostName) resumed=[\(resumedIds.map(DebugTrace.shortId).joined(separator: ","))]")
             lastLanHandoverTransitionAt = now
             refreshLanYieldedTargets(now: now)
             for id in resumedIds {
@@ -192,6 +206,7 @@ extension MacAppController {
         if !resumedIds.isEmpty {
             refreshLanYieldedTargets(now: now)
         }
+        DebugTrace.shared.log("LAN", "peer_yielded_rx peer=\(peerHostName) resumed=[\(resumedIds.map(DebugTrace.shortId).joined(separator: ","))]")
         for dev in singleModeDevices where MacLanCoordinator.fingerprint(for: dev.name) == fingerprint {
             singleScanner.recoverTarget(id: dev.id, forceReconnect: true)
         }
@@ -214,12 +229,17 @@ extension MacAppController {
             guard hasFreshLocal else { continue }
             let localRSSI = state.filteredRSSI ?? state.rawRSSI
 
-            guard MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
+            let accepted = MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
                 localRSSI: localRSSI,
                 isUserActivelyTypingOrMoving: activelyUsing,
                 lastHandoverAt: state.lastLanHandoverAt,
                 now: now
-            ) else { continue }
+            )
+            DebugTrace.shared.log(
+                "LAN",
+                "probe_rx id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) localRSSI=\(localRSSI.map(String.init) ?? "nil") activelyUsing=\(activelyUsing) accepted=\(accepted)"
+            )
+            guard accepted else { continue }
 
             state.lastLanHandoverAt = now
             state.weakForLanHandoverSince = nil
@@ -257,6 +277,12 @@ extension MacAppController {
             suppressedBorderline: suppressBorderlineApproachInCurrentLock
         )
         guard Double(rawRSSI) >= targetRSSI else {
+            DebugTrace.shared.logThrottled(
+                key: "lan.passive_low.\(deviceId)",
+                minInterval: 3.0,
+                category: "LAN",
+                "passive_ear_below id=\(DebugTrace.shortId(deviceId)) rssi=\(rawRSSI) target=\(Int(targetRSSI))"
+            )
             if state.lastYieldedPassiveHitAt != nil {
                 state.lastYieldedPassiveHitAt = nil
                 singleKeyStates[deviceId] = state
@@ -270,11 +296,19 @@ extension MacAppController {
         } ?? false
 
         guard isStrongInstant || isSecondHitWithinWindow else {
+            DebugTrace.shared.log(
+                "LAN",
+                "passive_ear_hit1 id=\(DebugTrace.shortId(deviceId)) rssi=\(rawRSSI) target=\(Int(targetRSSI)) waiting_confirm"
+            )
             state.lastYieldedPassiveHitAt = now
             singleKeyStates[deviceId] = state
             return
         }
 
+        DebugTrace.shared.log(
+            "LAN",
+            "passive_ear_takeover id=\(DebugTrace.shortId(deviceId)) rssi=\(rawRSSI) target=\(Int(targetRSSI)) instant=\(isStrongInstant)"
+        )
         state.lastYieldedPassiveHitAt = nil
         state.lastLanProbePeerRSSI = nil
         singleKeyStates[deviceId] = state

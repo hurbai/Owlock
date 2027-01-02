@@ -84,6 +84,7 @@
 "logs.clear_logs" = "Clear Logs";
 "logs.key" = "Key";
 "logs.no_recent_events" = "No recent events";
+"logs.open_debug_log_file" = "Open Debug Trace Log (mac_debug.log)";
 "logs.open_raw_log_file" = "Open Raw Log File";
 "logs.quit_owlock" = "Quit Owlock";
 "logs.refresh" = "Refresh";
@@ -186,6 +187,8 @@
 "settings.checks_at_most_once_per" = "Checks at most once per day; turn off for manual-only checks";
 "settings.copy" = "Copy";
 "settings.current_mac_login_password" = "Current Mac login password";
+"settings.debug_trace_logging" = "Verbose Debug Log";
+"settings.debug_trace_logging_hint" = "Writes BLE/LAN/unlock diagnostics to mac_debug.log (never logs passwords)";
 "settings.delete" = "Delete";
 "settings.delete_2" = "Delete";
 "settings.detect_other_macs_on_lan" = "Detect other Macs on LAN bound to the same device via Bonjour";

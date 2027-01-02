@@ -40,6 +40,12 @@ final class MacAppController: ObservableObject {
             applyAppAppearance()
         }
     }
+    @Published var debugTraceEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(debugTraceEnabled, forKey: OwlockDefaults.Key.debugTraceEnabled)
+            DebugTrace.shared.setEnabled(debugTraceEnabled, sessionSummary: debugSessionSummary())
+        }
+    }
     @Published var singleModeDevices: [SingleModeDevice] = []
     @Published var isAddingSingleDevice: Bool = false
     @Published var singleFilterPhonesAndWatchesOnly: Bool = OwlockDefaults.filterPhonesAndWatchesOnly {
@@ -367,6 +373,7 @@ final class MacAppController: ObservableObject {
 
         self.appLanguage = AppLanguage(rawValue: defaults.string(forKey: k.appLanguage) ?? "") ?? OwlockDefaults.appLanguage
         self.appAppearance = AppAppearance(rawValue: defaults.string(forKey: k.appAppearance) ?? "") ?? OwlockDefaults.appAppearance
+        self.debugTraceEnabled = OwlockDefaults.bool(k.debugTraceEnabled, default: OwlockDefaults.debugTraceEnabled, in: defaults)
         self.isEnabled = OwlockDefaults.bool(k.unlockEnabled, default: OwlockDefaults.unlockEnabled, in: defaults)
         self.unlockOnApproach = OwlockDefaults.bool(k.unlockOnApproach, default: OwlockDefaults.unlockOnApproach, in: defaults)
         self.unlockOnInput = OwlockDefaults.bool(k.unlockOnInput, default: OwlockDefaults.unlockOnInput, in: defaults)
@@ -430,6 +437,8 @@ final class MacAppController: ObservableObject {
         startSingleModeMonitoring()
         updateSingleRssiPollInterval()
         prewarmKeychainAccessAfterBinaryChangeIfNeeded()
+        DebugTrace.shared.setEnabled(debugTraceEnabled)
+        DebugTrace.shared.logSessionStart(debugSessionSummary())
 
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in

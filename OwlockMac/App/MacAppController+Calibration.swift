@@ -118,6 +118,9 @@ extension MacAppController {
         args: [String] = [],
         isKeyEvent: Bool = true
     ) {
+        if DebugTrace.shared.isEnabled {
+            DebugTrace.shared.log("EVENT", "[\(category.rawValue)] \(appLanguage.render(key: key, args: args))")
+        }
         eventLogStore.log(
             key: key,
             category: category,
@@ -131,9 +134,25 @@ extension MacAppController {
         eventLogStore.openLogFile()
     }
 
+    func openDebugLogFile() {
+        DebugTrace.shared.openLogFile()
+    }
+
     func clearLogFile() {
         eventLogStore.clearLogFile()
+        DebugTrace.shared.clearLogFile()
         setEventText(key: "status.logs_cleared")
+    }
+
+    func debugSessionSummary() -> String {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let os = ProcessInfo.processInfo.operatingSystemVersionString
+        #if arch(arm64)
+        let arch = "arm64"
+        #else
+        let arch = "x86_64"
+        #endif
+        return "v=\(ver) arch=\(arch) os=\"\(os)\" unlock=\(Int(rssiThreshold)) lock=\(Int(lockRssiThreshold)) delay=\(Int(autoLockDelaySeconds))s lanConflict=\(lanConflictDetectionEnabled) lanRelay=\(lanSignalRelayEnabled) keys=\(singleModeDevices.count)"
     }
 
     func loadRecentLogs(keyOnly: Bool, limit: Int = 25) -> [LogEntry] {

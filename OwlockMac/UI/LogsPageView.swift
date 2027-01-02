@@ -163,6 +163,15 @@ struct LogsPageView: View {
                 controller.openLogFile()
             }
 
+            if controller.debugTraceEnabled {
+                FooterIconButton(
+                    systemName: "ant",
+                    tooltip: lang.s("logs.open_debug_log_file")
+                ) {
+                    controller.openDebugLogFile()
+                }
+            }
+
             FooterIconButton(
                 systemName: "trash",
                 tooltip: lang.s("logs.clear_logs")

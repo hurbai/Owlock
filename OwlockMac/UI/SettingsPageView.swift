@@ -367,6 +367,19 @@ struct SettingsPageView: View {
                 .controlSize(.small)
                 .fixedSize()
             }
+
+            Divider().opacity(0.6)
+
+            VStack(alignment: .leading, spacing: 3) {
+                ToggleRow(
+                    title: lang.s("settings.debug_trace_logging"),
+                    isOn: $controller.debugTraceEnabled
+                )
+                Text(lang.s("settings.debug_trace_logging_hint"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .cardStyle()
     }

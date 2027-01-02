@@ -10,6 +10,7 @@ enum OwlockDefaults {
         // 通用与界面
         static let appLanguage = "owlock_app_language"
         static let appAppearance = "owlock_app_appearance"
+        static let debugTraceEnabled = "owlock_debug_trace_enabled"
 
         // 解锁与锁屏策略
         static let unlockEnabled = "owlock_enabled"
@@ -98,6 +99,7 @@ enum OwlockDefaults {
     static let appLanguage: AppLanguage = .system
     static let appAppearance: AppAppearance = .system
     static let autoCheckUpdates: Bool = true
+    static let debugTraceEnabled: Bool = false
 
     // MARK: - Helpers
 

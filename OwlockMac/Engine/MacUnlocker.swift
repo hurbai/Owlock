@@ -94,13 +94,19 @@ enum MacUnlocker {
         let initialWakeRef = wakeInputAt ?? Date()
 
         DispatchQueue.global(qos: .userInteractive).async {
+            let traceStart = Date()
             // 将 KeychainHelper.loadString 移至高优先级后台队列执行，避免锁屏时阻塞 @MainActor
             guard let password = KeychainHelper.loadString(account: passwordKeychainAccount), !password.isEmpty else {
+                DebugTrace.shared.log("UNLOCK", "abort reason=keychain_load_failed")
                 finishUnlockAttempt(unlocked: false, attempt: 0)
                 return
             }
 
             let displayAsleep = anyOnlineDisplayAsleep()
+            DebugTrace.shared.log(
+                "UNLOCK",
+                "start fromSaver=\(fromScreenSaver) displayAsleep=\(displayAsleep) kb=\(usedKeyboardToWake) enter=\(usedEnterKeyToWake) prog=\(programmaticWake)"
+            )
             declareUserActivity()
             var referenceStart = initialWakeRef
 
@@ -115,6 +121,7 @@ enum MacUnlocker {
 
             // 0. 若屏保刚被打断，最多等 0.85s 确认系统确实进入了锁屏态（若系统未设锁屏密码直接进了桌面，安全退出绝不乱输）
             guard waitForScreenLockedState(maxWait: 0.85) else {
+                DebugTrace.shared.log("UNLOCK", "exit_already_unlocked elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms")
                 finishUnlockAttempt(unlocked: true, attempt: 0)
                 return
             }
@@ -128,8 +135,13 @@ enum MacUnlocker {
                 usedEnterKeyToWake: usedEnterKeyToWake && !programmaticWake,
                 programmaticWake: programmaticWake
             )
+            DebugTrace.shared.log(
+                "UNLOCK",
+                "field_ready elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms axFocused=\(isAXSecurePasswordFieldFocused()) secureInput=\(IsSecureEventInputEnabled()) displaysAwake=\(areAllOnlineDisplaysAwake())"
+            )
 
             guard isScreenStillLocked() else {
+                DebugTrace.shared.log("UNLOCK", "exit_unlocked_before_entry elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms")
                 finishUnlockAttempt(unlocked: true, attempt: 0)
                 return
             }
@@ -156,15 +168,24 @@ enum MacUnlocker {
                 holdUs: 3_800,
                 gapUs: 14_700
             )
+            DebugTrace.shared.log(
+                "UNLOCK",
+                "round1_submitted elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms"
+            )
 
             // 4. 首轮提交窗口（基础 0.85s + 转菊花按需顺延 0.70s；解开即按 40ms 轮询立刻返回，不拖慢 M 芯片极速路径）
             if waitUntilUnlocked(maxWait: 0.85, spinnerGrace: 0.70) {
+                DebugTrace.shared.log("UNLOCK", "round1_ok elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms")
                 if programmaticWake {
                     declareUserActivity()
                 }
                 finishUnlockAttempt(unlocked: true, attempt: 1)
                 return
             }
+            DebugTrace.shared.log(
+                "UNLOCK",
+                "round1_miss elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms axFocused=\(isAXSecurePasswordFieldFocused()) spinner=\(isAXLockScreenSpinnerVisible()) secureInput=\(IsSecureEventInputEnabled())"
+            )
 
             // 5. 第 2 轮兜底：清框重输
             // 若来自屏保/物理键盘唤醒且首轮落空（常见于系统安全输入屏蔽物理 Enter 检测，触发 macOS 约 2.2s 空密码 PAM 冷却），
@@ -239,6 +260,10 @@ enum MacUnlocker {
             performFrameSyncedPasswordEntry(password, backspaces: round2Backspaces, holdUs: 5_000, gapUs: 18_000)
 
             let unlocked = waitUntilUnlocked(maxWait: 1.20, spinnerGrace: 0.60)
+            DebugTrace.shared.log(
+                "UNLOCK",
+                "round2_result unlocked=\(unlocked) elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms axFocused=\(isAXSecurePasswordFieldFocused()) spinner=\(isAXLockScreenSpinnerVisible())"
+            )
             if unlocked && programmaticWake {
                 declareUserActivity()
             }

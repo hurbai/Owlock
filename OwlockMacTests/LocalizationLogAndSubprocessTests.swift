@@ -133,4 +133,79 @@ final class LocalizationLogAndSubprocessTests: XCTestCase {
         let quietStatus = try SubprocessRunner.runQuiet("/bin/sh", arguments: ["-c", "echo ignored; exit 0"])
         XCTAssertEqual(quietStatus, 0)
     }
+
+    // MARK: - DebugTrace
+
+    func testDebugTraceDisabledSkipsAutoclosureAndFileCreation() throws {
+        XCTAssertFalse(OwlockDefaults.debugTraceEnabled)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OwlockDebugTraceOff-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let trace = DebugTrace(
+            directory: tempDir,
+            enabledByDefault: false,
+            queueLabel: "com.owlock.test.trace.off.\(UUID().uuidString)"
+        )
+        var evaluated = false
+        trace.log("BLE", {
+            evaluated = true
+            return "should not run"
+        }())
+        trace.logThrottled(key: "k1", minInterval: 1.0, category: "SIG", {
+            evaluated = true
+            return "should not run"
+        }())
+        trace.flush()
+
+        XCTAssertFalse(evaluated)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trace.logFileURL.path))
+    }
+
+    func testDebugTraceWritesMillisecondsThrottlesRotatesAndClears() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OwlockDebugTraceOn-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let trace = DebugTrace(
+            directory: tempDir,
+            enabledByDefault: false,
+            maxBytes: 260,
+            keepTailLines: 2,
+            queueLabel: "com.owlock.test.trace.on.\(UUID().uuidString)"
+        )
+        trace.setEnabled(true, sessionSummary: "v=1.0.31 test")
+
+        let t0 = Date(timeIntervalSince1970: 1_767_225_600.123)
+        trace.logThrottled(key: "sig", minInterval: 3.0, category: "SIG", "first", timestamp: t0)
+        trace.logThrottled(key: "sig", minInterval: 3.0, category: "SIG", "dropped", timestamp: t0.addingTimeInterval(1.5))
+        trace.logThrottled(key: "sig", minInterval: 3.0, category: "SIG", "second", timestamp: t0.addingTimeInterval(3.1))
+        trace.flush()
+
+        let content = try String(contentsOf: trace.logFileURL, encoding: .utf8)
+        XCTAssertTrue(content.contains("=== DEBUG TRACE ENABLED v=1.0.31 test ==="))
+        XCTAssertTrue(content.contains("[SIG] first"))
+        XCTAssertFalse(content.contains("[SIG] dropped"))
+        XCTAssertTrue(content.contains("[SIG] second"))
+
+        let regex = try NSRegularExpression(pattern: #"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] \[SIG\] first"#)
+        let range = NSRange(content.startIndex..<content.endIndex, in: content)
+        XCTAssertNotNil(regex.firstMatch(in: content, range: range))
+
+        // Trigger rotation above maxBytes=260 and verify tail lines survive
+        for idx in 0..<8 {
+            trace.log("BLE", "line-\(idx)-\(String(repeating: "x", count: 40))", timestamp: t0.addingTimeInterval(Double(idx + 5)))
+        }
+        trace.flush()
+        let rotated = try String(contentsOf: trace.logFileURL, encoding: .utf8)
+        XCTAssertTrue(rotated.contains("line-7-"))
+        XCTAssertFalse(rotated.contains("=== DEBUG TRACE ENABLED"))
+
+        trace.clearLogFile()
+        let cleared = try String(contentsOf: trace.logFileURL, encoding: .utf8)
+        XCTAssertTrue(cleared.isEmpty)
+    }
 }

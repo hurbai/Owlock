@@ -12,6 +12,7 @@
 		274D69568E21B478A7E7BB86 /* LocalCodeSigner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52B7D6CB41FA9A55042F0A3F /* LocalCodeSigner.swift */; };
 		2D401BBF6020E6CCC50025C5 /* DeviceClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6732B5D3153BEC209257A745 /* DeviceClassifier.swift */; };
 		3B2C23BA53D9BA77244BCEA3 /* SettingsPageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79B5D5A1313E97535402103A /* SettingsPageView.swift */; };
+		3B49B9AE8343D0347AA34066 /* DebugTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = C55FB25DC0EABB0ECB85B59A /* DebugTrace.swift */; };
 		3C95F985ED9CF277A2871AD2 /* LocalizationLogAndSubprocessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E221BE847AEB67E4A1FBE0E8 /* LocalizationLogAndSubprocessTests.swift */; };
 		514CB48FCDB52AB68EE8E971 /* MacSystemGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7077A0892EB44B0F98F467 /* MacSystemGuard.swift */; };
 		5828BF468B71A94F4A1A1DA3 /* MacPermissionNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F02D8DD88C36223E30995236 /* MacPermissionNotifier.swift */; };
@@ -65,21 +66,21 @@
 		8F026F31450DC47903C4E173 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = scripts;
+			dstPath = OwlockPAM;
 			dstSubfolderSpec = 7;
 			files = (
-				BD624269818B3ADC11B1F9AA /* install_sudo_pam.sh in CopyFiles */,
-				FCEED3A28955B9E65B6DB64C /* uninstall_sudo_pam.sh in CopyFiles */,
+				7ED160F95D4289FBC77D7624 /* pam_owlock.c in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		FE7C347C9087ABBC29C0BCD1 /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = OwlockPAM;
+			dstPath = scripts;
 			dstSubfolderSpec = 7;
 			files = (
-				7ED160F95D4289FBC77D7624 /* pam_owlock.c in CopyFiles */,
+				BD624269818B3ADC11B1F9AA /* install_sudo_pam.sh in CopyFiles */,
+				FCEED3A28955B9E65B6DB64C /* uninstall_sudo_pam.sh in CopyFiles */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,6 +120,7 @@
 		A2AB05C48EA1033D55ADC4AB /* MacScreenMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacScreenMonitor.swift; sourceTree = "<group>"; };
 		BE164099ACE0E82586676045 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		BE9826B50DC23B82AD82696A /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
+		C55FB25DC0EABB0ECB85B59A /* DebugTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugTrace.swift; sourceTree = "<group>"; };
 		C5933EB9FB65A8A3F1527448 /* OwlockMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OwlockMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CA438313C89A376FF086D5F4 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		DC6B5E763046A4804EA5AC5E /* OwlockDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwlockDefaults.swift; sourceTree = "<group>"; };
@@ -243,6 +245,7 @@
 		B1A585BDEAF9AFAE4908601B /* Core */ = {
 			isa = PBXGroup;
 			children = (
+				C55FB25DC0EABB0ECB85B59A /* DebugTrace.swift */,
 				6732B5D3153BEC209257A745 /* DeviceClassifier.swift */,
 				92CCA9F11CBCD3C71C6D9AF3 /* EventLogStore.swift */,
 				8CABE386218CF1C268C302EC /* Models.swift */,
@@ -387,6 +390,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				EF399A5C53FC4DD3CABBE1B3 /* AppBundleInstaller.swift in Sources */,
+				3B49B9AE8343D0347AA34066 /* DebugTrace.swift in Sources */,
 				CF31DD92496291E0DBF89D3B /* DeviceCardView.swift in Sources */,
 				2D401BBF6020E6CCC50025C5 /* DeviceClassifier.swift in Sources */,
 				6C10F70F2A1202EDF693AD3E /* EventLogStore.swift in Sources */,
@@ -512,7 +516,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -526,7 +530,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.30;
+				MARKETING_VERSION = 1.0.31;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -628,7 +632,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 31;
+				CURRENT_PROJECT_VERSION = 32;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -648,7 +652,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.30;
+				MARKETING_VERSION = 1.0.31;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
