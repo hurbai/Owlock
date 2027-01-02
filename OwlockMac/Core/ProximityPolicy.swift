@@ -127,6 +127,12 @@ struct ProximityPolicy: Equatable, Sendable {
             suggestedUnlock - OwlockDefaults.recommendedThresholdGap
         )
         let suggestedLock = OwlockDefaults.clampRssi(rawLock)
+        if suggestedUnlock - suggestedLock < OwlockDefaults.recommendedThresholdGap {
+            return applyRecommendedThresholdGap(
+                unlockRssi: suggestedUnlock,
+                minGap: OwlockDefaults.recommendedThresholdGap
+            )
+        }
         return (unlock: suggestedUnlock, lock: suggestedLock)
     }
 

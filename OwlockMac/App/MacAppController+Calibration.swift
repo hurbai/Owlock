@@ -162,12 +162,13 @@ extension MacAppController {
     // MARK: - Launch at Login & Sudo PAM Helper
 
     func handleSudoAuthRequest(completion: @escaping (Bool) -> Void) {
-        guard sudoUnlockEnabled, !isPaused, !singleModeDevices.isEmpty else {
+        guard isEnabled, sudoUnlockEnabled, !isPaused, !singleModeDevices.isEmpty else {
             completion(false)
             return
         }
 
-        if let best = bestFreshEffectiveSingleKey(maxAge: 10.0) {
+        // sudo 为 root 提权操作：严格仅认本机真实 BLE 测距，绝不接受局域网中继信号
+        if let best = bestFreshLocalEffectiveSingleKey(maxAge: 10.0) {
             if Double(best.rssi) >= rssiThreshold {
                 recordSudoUnlockStat()
                 logEvent(key: "log.sudo.authorized", category: .sudo, args: [best.device.name, String(best.rssi)])

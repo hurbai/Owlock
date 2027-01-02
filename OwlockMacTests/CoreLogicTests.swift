@@ -281,8 +281,9 @@ final class ProximityPolicyTests: XCTestCase {
         XCTAssertEqual(extremeHigh.lock, -56)
 
         let extremeLow = ProximityPolicy.calibratedThresholds(nearRssi: -95, farRssi: -100)
-        XCTAssertEqual(extremeLow.unlock, -87)
+        XCTAssertEqual(extremeLow.unlock, -79)
         XCTAssertEqual(extremeLow.lock, -87)
+        XCTAssertGreaterThanOrEqual(extremeLow.unlock - extremeLow.lock, OwlockDefaults.recommendedThresholdGap)
 
         // medianSample
         XCTAssertNil(ProximityPolicy.medianSample([]))

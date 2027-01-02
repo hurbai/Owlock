@@ -4,6 +4,29 @@
 
 ---
 
+## [v1.0.39] - 2027-01-03
+
+### 安全加固
+- **强化 `sudo` PAM 对端代码签名校验与 Socket 所有权防误删**：
+  - `OwlockPAM/pam_owlock.c` 在原有 `getpeereid` 同 UID 校验基础上，新增 `LOCAL_PEERPID` + `SecCodeCopyGuestWithAttributes` + `SecCodeCheckValidity` 校验对端进程必须为有效签名的 `com.hurbai.owlock.mac`，彻底阻断同用户恶意进程劫持 `/tmp` Socket 伪造 `ALLOW` 提权；`scripts/install_sudo_pam.sh` 同步链接 `Security` 与 `CoreFoundation` 框架。
+  - `SudoAuthServer` 绑定 Socket 后记录 `(st_dev, st_ino)` 身份并在停止前校验，避免误删新实例或其它进程的 Socket。
+- **`sudo` 授权严格遵守总开关且仅信任本机真实蓝牙**：
+  - `handleSudoAuthRequest` 现要求 `isEnabled` 总开关开启，且改用 `bestFreshLocalEffectiveSingleKey`（仅认本机真实 BLE 测距，绝不接受局域网中继 RSSI）。
+- **应用内更新与在线安装脚本改为严格 Fail-Closed SHA-256 校验**：
+  - `MacUpdateManager` 与 `scripts/install_owlock.sh` 在缺失远端 SHA-256 摘要且无 `.sha256` 附件时，不再降级跳过校验，直接中止并提示手动安装。
+- **完善安全模型文档**：在 `README.md` 与 `README_EN.md` 中明确说明本机 `Owlock Local Signer` 自签代码签名信任根的设计权衡，以及局域网共享仅用于受信任私有局域网的边界。
+
+### 修复
+- **钥匙串保存失败不再误删旧密码**：`KeychainHelper.saveData` 仅在明确的归属变更错误（`errSecInvalidOwnerEdit`）时执行删旧重建；遇到钥匙串锁定或临时错误时直接返回失败，避免永久丢失已保存密码。
+- **极端采样下阈值校准严格保持最小间隔**：`ProximityPolicy.calibratedThresholds` 在极低采样（如 `-95 / -100 dBm`）下于钳位后再次保证 `unlock - lock >= recommendedThresholdGap`（8 dB），避免出现解锁与锁屏阈值相等导致失灵。
+- **修正「已提前解锁」误计入统计与冗余唤醒脉冲**：
+  - `performSingleModeUnlock` 在 `attempt == 0`（开始输入前屏幕已解锁）时不再虚增自动解锁统计、不触发回家快捷指令、不覆盖事件文案；
+  - 锁屏态收到设备重连信号时不再用「在附近」覆盖锁屏状态文案；
+  - `MacUnlocker.waitForPasswordFieldReady` 在 `programmaticWake == true` 时初始化 `sentAssistNudge = true`，消除 0.25s 后的冗余二次唤醒键。
+- **安装脚本防 SIGPIPE**：`scripts/install_owlock.sh` 使用 `find ... -print -quit` 替代 `find ... | head -n 1`，避免在 `set -euo pipefail` 下触发 SIGPIPE 退出。
+
+---
+
 ## [v1.0.38] - 2027-01-03
 
 ### 修复

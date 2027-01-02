@@ -1,3 +1,5 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <Security/Security.h>
 #include <security/pam_appl.h>
 #include <security/pam_modules.h>
 #include <sys/socket.h>
@@ -5,9 +7,61 @@
 #include <sys/un.h>
 #include <errno.h>
 #include <pwd.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+
+// 校验 Unix Socket 对端进程代码签名必须为合法签名的 Owlock 主程序，
+// 防止同 UID 恶意用户态进程删掉 /tmp socket 并伪造 ALLOW 提权 root。
+static bool verify_peer_code_signature(pid_t peer_pid) {
+    if (peer_pid <= 0) {
+        return false;
+    }
+
+    CFNumberRef pid_num = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &peer_pid);
+    if (pid_num == NULL) {
+        return false;
+    }
+
+    const void *keys[] = { kSecGuestAttributePid };
+    const void *vals[] = { pid_num };
+    CFDictionaryRef attrs = CFDictionaryCreate(
+        kCFAllocatorDefault,
+        keys,
+        vals,
+        1,
+        &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks
+    );
+    CFRelease(pid_num);
+    if (attrs == NULL) {
+        return false;
+    }
+
+    SecCodeRef guest = NULL;
+    OSStatus status = SecCodeCopyGuestWithAttributes(NULL, attrs, kSecCSDefaultFlags, &guest);
+    CFRelease(attrs);
+    if (status != errSecSuccess || guest == NULL) {
+        return false;
+    }
+
+    SecRequirementRef requirement = NULL;
+    status = SecRequirementCreateWithString(
+        CFSTR("identifier \"com.hurbai.owlock.mac\""),
+        kSecCSDefaultFlags,
+        &requirement
+    );
+    if (status != errSecSuccess || requirement == NULL) {
+        CFRelease(guest);
+        return false;
+    }
+
+    status = SecCodeCheckValidity(guest, kSecCSDefaultFlags, requirement);
+    CFRelease(requirement);
+    CFRelease(guest);
+    return status == errSecSuccess;
+}
 
 PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv) {
     (void)flags;
@@ -51,10 +105,19 @@ PAM_EXTERN int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, cons
         return PAM_IGNORE;
     }
 
-    // 严格校验对端进程 UID 必须为当前发起 sudo 的目标用户，防止 /tmp 套接字抢占提权
+    // 1. 严格校验对端进程 UID 必须为当前发起 sudo 的目标用户
     uid_t peer_uid = (uid_t)-1;
     gid_t peer_gid = (gid_t)-1;
     if (getpeereid(fd, &peer_uid, &peer_gid) != 0 || peer_uid != pw->pw_uid) {
+        close(fd);
+        return PAM_IGNORE;
+    }
+
+    // 2. 严格校验对端 PID 的代码签名必须为合法签名的 com.hurbai.owlock.mac，阻断同 UID 进程伪造 /tmp socket 提权
+    pid_t peer_pid = 0;
+    socklen_t peer_pid_len = sizeof(peer_pid);
+    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer_pid, &peer_pid_len) != 0
+        || !verify_peer_code_signature(peer_pid)) {
         close(fd);
         return PAM_IGNORE;
     }

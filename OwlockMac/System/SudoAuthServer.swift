@@ -22,6 +22,7 @@ final class SudoAuthServer {
 
     private static let queueSpecificKey = DispatchSpecificKey<Void>()
     private var serverFD: Int32 = -1
+    private var boundSocketIdentity: (dev: dev_t, ino: ino_t)?
     private var acceptSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "com.hurbai.owlock.sudo-server", qos: .userInteractive)
 
@@ -80,9 +81,16 @@ final class SudoAuthServer {
             // 仅允许当前用户及 root (sudo PAM) 连接
             chmod(socketPath, 0o600)
 
+            var st = stat()
+            if stat(socketPath, &st) == 0 {
+                self.boundSocketIdentity = (st.st_dev, st.st_ino)
+            } else {
+                self.boundSocketIdentity = nil
+            }
+
             guard listen(fd, 8) == 0 else {
                 close(fd)
-                unlink(socketPath)
+                unlinkIfOwnedSocket()
                 return
             }
 
@@ -122,6 +130,18 @@ final class SudoAuthServer {
             source.cancel()
         }
         if hadActiveServer {
+            unlinkIfOwnedSocket()
+        } else {
+            boundSocketIdentity = nil
+        }
+    }
+
+    /// 仅当路径上的文件设备号与 inode 仍与本实例绑定的一致时才 unlink，防止误删新实例或其它进程重建的同名 socket
+    private func unlinkIfOwnedSocket() {
+        defer { boundSocketIdentity = nil }
+        guard let expected = boundSocketIdentity else { return }
+        var st = stat()
+        if stat(socketPath, &st) == 0, st.st_dev == expected.dev, st.st_ino == expected.ino {
             unlink(socketPath)
         }
     }

@@ -31,7 +31,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 PAM_COMPILED="$TMP_DIR/pam_owlock.so"
 echo "正在编译通用二进制 PAM 模块 (arm64 + x86_64)..."
-clang -arch arm64 -arch x86_64 -shared -fPIC -undefined dynamic_lookup "$PAM_SRC_C" -o "$PAM_COMPILED"
+clang -arch arm64 -arch x86_64 -shared -fPIC -undefined dynamic_lookup -framework Security -framework CoreFoundation "$PAM_SRC_C" -o "$PAM_COMPILED"
 
 mkdir -p /usr/local/lib/pam
 cp "$PAM_COMPILED" "$PAM_DST"

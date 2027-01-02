@@ -321,6 +321,8 @@ final class MacAppController: ObservableObject {
         var lastSeenAt: Date?
         /// 最近一次收到「本机真实蓝牙」信号的时间（保证本地 BLE 始终优先于局域网协作中继信号）
         var localLastSeenAt: Date?
+        /// 最近一次「本机真实蓝牙」的有效信号强度（绝不被局域网中继包覆盖，供 sudo 等高权限鉴权专用）
+        var localEffectiveRSSI: Int?
         var lastTrendProbeAt: Date = .distantPast
         var lastRecoveryAttemptAt: Date = .distantPast
         /// 主动连接因「链路超时」断开的时刻；之后一旦收到足够强的信号即清除

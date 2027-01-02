@@ -12,6 +12,7 @@ enum UpdateError: LocalizedError, Sendable {
 
     case checksumFetchFailed(statusCode: Int?)
     case checksumParseFailed(filename: String)
+    case checksumUnavailable(filename: String)
     case checksumMismatch
     case invalidBundleIdentifier
 
@@ -79,6 +80,13 @@ enum UpdateError: LocalizedError, Sendable {
                 zhHans: "无法从校验文件中解析 \(filename) 的 SHA-256，已中止更新",
                 zhHant: "無法從校驗檔中解析 \(filename) 的 SHA-256，已中止更新",
                 en: "Could not parse SHA-256 for \(filename) from checksum file; update aborted"
+            )
+        case .checksumUnavailable(let filename):
+            return Self.pick(
+                language,
+                zhHans: "发布版本未提供 \(filename) 的 SHA-256 校验摘要，为保证安全已中止更新",
+                zhHant: "發佈版本未提供 \(filename) 的 SHA-256 校驗摘要，為確保安全已中止更新",
+                en: "Release does not provide a SHA-256 checksum for \(filename); update aborted for safety"
             )
         case .checksumMismatch:
             return language.s("update.package_sha_256_checksum_mismatch")
@@ -554,18 +562,18 @@ final class MacUpdateManager: NSObject, ObservableObject {
             let localPackageURL = workDir.appendingPathComponent(asset.name)
             try FileManager.default.moveItem(at: downloadedTempURL, to: localPackageURL)
 
-            // 2. 校验完整性（SHA-256 + 解压并校验 Bundle ID）
+            // 2. 校验完整性（严格 fail-closed：缺少 SHA-256 摘要或校验不匹配均中止更新，再解压校验 Bundle ID）
             state = .verifying(release)
-            let expectedSHA = try await resolveExpectedSHA256(for: asset, checksumAsset: release.checksumAsset)
-            if let expectedSHA {
-                let actualSHA = try await Task.detached(priority: .userInitiated) {
-                    try Self.sha256Hex(of: localPackageURL)
-                }.value
-                guard actualSHA.lowercased() == expectedSHA.lowercased() else {
-                    throw UpdateError.checksumMismatch
-                }
-                onDiagnosticEvent?("log.update.sha_ok", [], false)
+            guard let expectedSHA = try await resolveExpectedSHA256(for: asset, checksumAsset: release.checksumAsset) else {
+                throw UpdateError.checksumUnavailable(filename: asset.name)
             }
+            let actualSHA = try await Task.detached(priority: .userInitiated) {
+                try Self.sha256Hex(of: localPackageURL)
+            }.value
+            guard actualSHA.lowercased() == expectedSHA.lowercased() else {
+                throw UpdateError.checksumMismatch
+            }
+            onDiagnosticEvent?("log.update.sha_ok", [], false)
 
             let extractDir = workDir.appendingPathComponent("extracted", isDirectory: true)
             let extractedAppURL = try await Task.detached(priority: .userInitiated) {

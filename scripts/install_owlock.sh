@@ -215,14 +215,15 @@ if [[ -n "$EXPECTED_SHA" ]]; then
     fi
     echo ">>> SHA-256 校验通过。"
 else
-    echo "⚠️  该 Release 未提供 SHA-256 校验摘要或 .sha256 资产，跳过完整性校验。"
+    echo "❌ 该 Release 未提供 SHA-256 校验摘要或 .sha256 资产，为保证安全已中止安装。"
+    exit 1
 fi
 
 EXTRACT_DIR="$TMP_DIR/extracted"
 mkdir -p "$EXTRACT_DIR"
 /usr/bin/ditto -xk "$PKG_PATH" "$EXTRACT_DIR"
 
-STAGED_APP="$(find "$EXTRACT_DIR" -maxdepth 3 -name 'Owlock.app' -type d | head -n 1)"
+STAGED_APP="$(find "$EXTRACT_DIR" -maxdepth 3 -name 'Owlock.app' -type d -print -quit)"
 if [[ -z "$STAGED_APP" || ! -d "$STAGED_APP" ]]; then
     echo "❌ 解压后未找到 Owlock.app。"
     exit 1

@@ -199,6 +199,21 @@ extension MacAppController {
         return best
     }
 
+    /// 仅返回「本机真实蓝牙」测得的新鲜有效信号，绝不接受局域网中继数据（供 sudo 等高权限鉴权专用）
+    func bestFreshLocalEffectiveSingleKey(now: Date = Date(), maxAge: TimeInterval = 10.0) -> (device: SingleModeDevice, rssi: Int)? {
+        var best: (device: SingleModeDevice, rssi: Int)? = nil
+        for dev in singleModeDevices {
+            guard let state = singleKeyStates[dev.id],
+                  let seen = state.localLastSeenAt,
+                  now.timeIntervalSince(seen) <= maxAge,
+                  let eff = state.localEffectiveRSSI else { continue }
+            if best == nil || eff > best!.rssi {
+                best = (dev, eff)
+            }
+        }
+        return best
+    }
+
     func startSingleModeMonitoring() {
         singleKeyStates.removeAll()
         isAddingSingleDevice = false
@@ -514,6 +529,7 @@ extension MacAppController {
 
         if !isLanRelay {
             state.localLastSeenAt = now
+            state.localEffectiveRSSI = max(rawRSSI, filteredRSSI)
             state.lastYieldedPassiveHitAt = nil
             state.lockedLanProbeWindowStart = nil
             if activeLanRelayPeerName != nil {
@@ -628,7 +644,9 @@ extension MacAppController {
 
         if !isPhoneConnected {
             isPhoneConnected = true
-            setEventText(key: "status.nearby", [device.name])
+            if !lockedNow {
+                setEventText(key: "status.nearby", [device.name])
+            }
         }
 
         if lockedNow {
@@ -856,19 +874,26 @@ extension MacAppController {
                 Task { @MainActor in
                     guard let self else { return }
                     if unlocked {
-                        if isApproachWake {
-                            self.lastApproachUnlockCompletedAt = Date()
-                            self.userInteractedSinceApproachUnlock = false
+                        if attempt > 0 {
+                            if isApproachWake {
+                                self.lastApproachUnlockCompletedAt = Date()
+                                self.userInteractedSinceApproachUnlock = false
+                            } else {
+                                self.lastApproachUnlockCompletedAt = nil
+                                self.userInteractedSinceApproachUnlock = true
+                            }
+                            self.recordDesktopUnlockStat(firstRound: attempt <= 1)
+                            self.triggerReturnShortcutIfConfigured()
+                            let elapsed = Date().timeIntervalSince(unlockStartedAt)
+                            let modeKey = attempt <= 1 ? "@log.unlock.tag.first_round" : "@log.unlock.tag.retry_round"
+                            self.setEventText(key: "status.auto_unlocked_dbm", [String(rssi)])
+                            self.logEvent(key: "log.unlock.success", category: .unlock, args: [modeKey, String(format: "%.1f", elapsed)])
                         } else {
+                            // attempt == 0 表示开始输入前桌面已处于解锁状态（如用户抢先手动解锁），不计入自动解锁统计也不触发快捷指令
                             self.lastApproachUnlockCompletedAt = nil
                             self.userInteractedSinceApproachUnlock = true
+                            DebugTrace.shared.log("UNLOCK", "already_unlocked_skip_stats")
                         }
-                        self.recordDesktopUnlockStat(firstRound: attempt <= 1)
-                        self.triggerReturnShortcutIfConfigured()
-                        let elapsed = Date().timeIntervalSince(unlockStartedAt)
-                        let modeKey = attempt <= 1 ? "@log.unlock.tag.first_round" : "@log.unlock.tag.retry_round"
-                        self.setEventText(key: "status.auto_unlocked_dbm", [String(rssi)])
-                        self.logEvent(key: "log.unlock.success", category: .unlock, args: [modeKey, String(format: "%.1f", elapsed)])
                     } else {
                         self.setEventText(key: "status.unlock_failed_check_password_or")
                         self.logEvent(key: "log.unlock.failed", category: .warn)

@@ -18,8 +18,19 @@ public enum KeychainHelper {
         if updateStatus == errSecSuccess {
             return true
         }
-        if updateStatus != errSecItemNotFound {
-            delete(account: account)
+        if updateStatus == errSecItemNotFound {
+            var addQuery = query
+            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            addQuery[kSecValueData as String] = data
+            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        }
+        // 仅对明确的旧二进制归属错误（errSecInvalidOwnerEdit）才走删除重建；
+        // 遇到钥匙串锁定/用户取消授权/交互受限等瞬时错误时直接返回失败，绝不误删已有旧密码。
+        guard updateStatus == errSecInvalidOwnerEdit else {
+            return false
+        }
+        guard delete(account: account) else {
+            return false
         }
         var addQuery = query
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

@@ -339,7 +339,7 @@ enum MacUnlocker {
             // 其他按键 / 鼠标维持提前就绪探测（0.48s 连续两次确认聚焦即开输）。
             var enterWakeMode = usedEnterKeyToWake
             let maxSaverWait: TimeInterval = 2.85
-            var sentAssistNudge = false
+            var sentAssistNudge = programmaticWake
             var consecutiveAXReady = 0
 
             while Date().timeIntervalSince(loopStart) < maxSaverWait {
