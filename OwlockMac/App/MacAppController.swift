@@ -510,6 +510,18 @@ final class MacAppController: ObservableObject {
         lastEventText = appLanguage.render(key: key, args: args)
     }
 
+    func clearStaleLockWakeEventTextIfNeeded() {
+        guard lastEventMessage.key == "status.screen_awake_waiting_for_ble"
+            || lastEventMessage.key == "log.wake.too_far" else { return }
+        if singleModeDevices.count > 1 {
+            setEventText(key: "status.monitoring_multi_keys", [singleModeDevices[0].name, String(singleModeDevices.count)])
+        } else if let first = singleModeDevices.first {
+            setEventText(key: "status.monitoring", [first.name])
+        } else {
+            setEventText(key: "status.scanning_nearby_devices")
+        }
+    }
+
     private func refreshLocalizedEventText() {
         lastEventText = appLanguage.render(key: lastEventMessage.key, args: lastEventMessage.args)
     }

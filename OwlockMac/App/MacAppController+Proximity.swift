@@ -152,6 +152,8 @@ extension MacAppController {
             }
             // 若应用启动时正处于锁屏态导致未完成新版钥匙串归属交接，解锁回桌面后自动补做一次
             prewarmKeychainAccessAfterBinaryChangeIfNeeded()
+            // 手动解锁回桌面后，清理锁屏唤醒时残留的「屏幕已唤醒，等待蓝牙信号... / 设备距离偏远」提示文案
+            clearStaleLockWakeEventTextIfNeeded()
         }
         resetAutoLockTracking()
         updateSingleRssiPollInterval()
@@ -518,11 +520,16 @@ extension MacAppController {
                 activeLanRelayPeerName = nil
             }
             if let fp = MacLanCoordinator.fingerprint(for: device.name) {
-                if !lastPublishedActiveLocalFPs.contains(fp) {
-                    singleKeyStates[deviceId] = state
-                    syncLanCoordinatorKeys(now: now)
+                let isHoldingActiveBLE = singleScanner.isTargetConnected(deviceId)
+                // 仅在真正持有活跃 GATT `.connected` 连接时才向同局域网宣称持主并转发 RSSI，
+                // 避免未建连的单包被动扫描广播触发对端停扫让渡
+                if isHoldingActiveBLE {
+                    if !lastPublishedActiveLocalFPs.contains(fp) {
+                        singleKeyStates[deviceId] = state
+                        syncLanCoordinatorKeys(now: now)
+                    }
+                    lanCoordinator.publishLocalRSSI(fingerprint: fp, rssi: filteredRSSI)
                 }
-                lanCoordinator.publishLocalRSSI(fingerprint: fp, rssi: filteredRSSI)
 
                 // 同局域网共享主机「弱信号提早礼貌让贤」：
                 // 仅当存在同局域网共享对端、本机确实持有活跃 BLE 连接（.connected）、未正在操作键鼠、且主机信号持续 2 秒弱于 max(锁屏线-2, 解锁线-2) 时，
@@ -530,7 +537,6 @@ extension MacAppController {
                 let hasSharedPeer = lanConflictDetectionEnabled
                     && lanSignalRelayEnabled
                     && lanConflicts.contains(where: { $0.peerRelayEnabled })
-                let isHoldingActiveBLE = singleScanner.isTargetConnected(deviceId)
                 let handoverThreshold = MacLanCoordinator.LanProbePolicy.activeWeakHandoverThreshold(
                     unlockThreshold: rssiThreshold,
                     lockThreshold: lockRssiThreshold

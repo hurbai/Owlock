@@ -118,6 +118,7 @@
 "main.hide_60s_signal_chart" = "點擊收起 60 秒訊號曲線";
 "main.hold_still_sampling_away_spot" = "請原地稍等，正在採集遠端訊號（剩餘 %1$@ 秒）";
 "main.lan_desk_collaboration_active" = "同區域網路共享中";
+"main.lan_desk_collaboration_standby" = "同區域網路共享待命";
 "main.leave_delay" = "離開確認時長";
 "main.lock_screen" = "立即鎖屏";
 "main.lock_threshold" = "鎖屏距離閾值";

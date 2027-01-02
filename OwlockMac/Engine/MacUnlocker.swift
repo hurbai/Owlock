@@ -231,13 +231,18 @@ enum MacUnlocker {
             }
 
             declareUserActivity()
-            if programmaticWake {
+            let needRound2WakeFocus = programmaticWake
+                || (!isAXSecurePasswordFieldFocused() && !IsSecureEventInputEnabled())
+            if needRound2WakeFocus {
                 postWakeNudge()
-                // 走近唤醒次轮兜底前主动确认密码框获焦或安全输入就绪（最长 0.60s），避免 Intel 刚醒未获焦就盲输
+                // 次轮兜底前主动确认密码框获焦或安全输入就绪（最长 1.20s，每 20ms 轮询获焦即刻开输），
+                // 避免屏保过渡期或 Intel 刚醒未获焦时盲输落空
                 let focusStart = Date()
-                while Date().timeIntervalSince(focusStart) < 0.60 {
+                while Date().timeIntervalSince(focusStart) < 1.20 {
                     if !isScreenStillLocked() {
-                        declareUserActivity()
+                        if programmaticWake {
+                            declareUserActivity()
+                        }
                         finishUnlockAttempt(unlocked: true, attempt: 1)
                         return
                     }
@@ -245,11 +250,15 @@ enum MacUnlocker {
                     if isAXSecurePasswordFieldFocused() && waited >= 0.08 {
                         break
                     }
-                    if waited >= 0.25 && IsSecureEventInputEnabled() {
+                    if waited >= 0.30 && IsSecureEventInputEnabled() {
                         break
                     }
                     usleep(20_000)
                 }
+                DebugTrace.shared.log(
+                    "UNLOCK",
+                    "round2_focus_ready waited=\(Int(Date().timeIntervalSince(focusStart) * 1000))ms axFocused=\(isAXSecurePasswordFieldFocused()) secureInput=\(IsSecureEventInputEnabled()) prog=\(programmaticWake)"
+                )
                 usleep(80_000)
             } else {
                 usleep(100_000)

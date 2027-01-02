@@ -118,6 +118,7 @@
 "main.hide_60s_signal_chart" = "Hide 60s signal chart";
 "main.hold_still_sampling_away_spot" = "Hold still, sampling away spot (%1$@s)...";
 "main.lan_desk_collaboration_active" = "LAN Sharing Active";
+"main.lan_desk_collaboration_standby" = "LAN Sharing Ready";
 "main.leave_delay" = "Leave Delay";
 "main.lock_screen" = "Lock Screen";
 "main.lock_threshold" = "Lock Threshold";

@@ -24,6 +24,10 @@ struct LanConflictBannerView: View {
         let deviceLabel = conflict.deviceNames.joined(separator: separator)
         let bothRelayEnabled = controller.lanSignalRelayEnabled && conflict.peerRelayEnabled
         let isRelayActive = bothRelayEnabled || conflict.isActivelyRelaying || controller.activeLanRelayPeerName == conflict.peerHostName
+        let isSignalCurrentlyLive = controller.isPhoneConnected
+            || conflict.peerHoldingActiveBLE
+            || conflict.isActivelyRelaying
+            || controller.activeLanRelayPeerName == conflict.peerHostName
         let waitingPeerRelay = controller.lanSignalRelayEnabled && !conflict.peerRelayEnabled
         let uiBlue = OwlockTheme.uiBlue(colorScheme)
         let tint: Color = isRelayActive ? uiBlue : OwlockTheme.uiOrange(colorScheme)
@@ -36,7 +40,7 @@ struct LanConflictBannerView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 if isRelayActive {
-                    Text(lang.s("main.lan_desk_collaboration_active"))
+                    Text(lang.s(isSignalCurrentlyLive ? "main.lan_desk_collaboration_active" : "main.lan_desk_collaboration_standby"))
                         .font(.system(size: 11.5, weight: .semibold))
                     Text(lang.f("main.sharing_signal_with", conflict.peerHostName, deviceLabel))
                         .font(.system(size: 10.5))

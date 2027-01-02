@@ -118,6 +118,7 @@
 "main.hide_60s_signal_chart" = "点击收起 60 秒信号曲线";
 "main.hold_still_sampling_away_spot" = "请原地稍等，正在采集远端信号（剩余 %1$@ 秒）";
 "main.lan_desk_collaboration_active" = "同局域网共享中";
+"main.lan_desk_collaboration_standby" = "同局域网共享待命";
 "main.leave_delay" = "离开确认时长";
 "main.lock_screen" = "立即锁屏";
 "main.lock_threshold" = "锁屏距离阈值";

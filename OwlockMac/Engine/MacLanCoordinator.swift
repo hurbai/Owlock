@@ -89,6 +89,7 @@ final class MacLanCoordinator {
         static func shouldKeepLocalBLEOpenForLockedProbe(
             isScreenLocked: Bool,
             isApproachArmed: Bool,
+            hasConfirmedDeepDeparture: Bool = false,
             peerRSSI: Int,
             lastProbePeerRSSI: Int?,
             probeWindowStart: Date?,
@@ -103,6 +104,11 @@ final class MacLanCoordinator {
             // 若已在当前探距窗口内，允许完整跑完最多 5.5 秒（2s 本地试连 + 3.5s 对端礼貌松手）
             if let start = probeWindowStart {
                 return now.timeIntervalSince(start) < probeWindowMaxSeconds
+            }
+            // 已确认深离开（人在客厅/跨房间远处）且对端仍在极远噪声底（<= -84 dBm）时，
+            // 即使此前因静默 30 秒清空过 lastProbePeer，也直接安静让渡，等对端回升 > -84 dBm 再立刻探距
+            if hasConfirmedDeepDeparture && peerRSSI <= peerFarFieldQuietRSSI {
+                return false
             }
             // 本轮锁屏尚未探过：立即开放探距
             guard let lastPeer = lastProbePeerRSSI else {

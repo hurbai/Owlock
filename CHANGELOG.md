@@ -4,6 +4,21 @@
 
 ---
 
+## [v1.0.37] - 2027-01-03
+
+### 修复
+- **修复屏保态次轮兜底解锁偶发失焦失败（`fromSaver=true` 下 `axFocused=false`）**：
+  - 在 `MacUnlocker` 次轮兜底前，不再仅限于走近唤醒，只要检测到密码框失焦（`!isAXSecurePasswordFieldFocused() && !IsSecureEventInputEnabled()`），一律补发 `postWakeNudge()` 并将等待重新获焦上限放宽至 `1.20s`（20ms 轮询，获焦即刻开输），彻底解决刚进屏保或息屏屏保醒来时次轮盲输失败的问题。
+- **杜绝被动单包扫描虚报「持主连接」导致对端停扫让渡**：
+  - `syncLanCoordinatorKeys` 与 `publishLocalRSSI` 现仅在真正处于活跃 GATT `.connected` 持主态时才宣称已连接并对外转发，避免未建连的偶发单包广播误让离手机更近的另一台 Mac 停扫 8.5 秒。
+- **彻底清零客厅极远场（`<= -84 dBm`）30s 静默复位后的多余探距**：
+  - `LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe` 新增 `hasConfirmedDeepDeparture` 判断：深离开后若对端仍在 `<= -84 dBm` 噪声底，即使 30s 静默清空过 `lastProbePeer` 也保持安静让渡，待对端回升 `> -84 dBm` 再立即探距；同时对 `probe_window_open` 日志去重。
+- **UI 状态细节优化**：
+  - 手动解锁回桌面后自动清理残留的「屏幕已唤醒，等待蓝牙信号...」/「设备距离偏远」提示文案；
+  - 同局域网双机均在等待蓝牙信号时，横幅区分显示「同局域网共享待命」与「同局域网共享中」（同步更新简中/繁中/英文三语）。
+
+---
+
 ## [v1.0.36] - 2027-01-02
 
 ### 修复

@@ -73,7 +73,10 @@ extension MacAppController {
         for dev in singleModeDevices {
             guard let fp = MacLanCoordinator.fingerprint(for: dev.name) else { continue }
             descriptors.append(.init(id: dev.id, name: dev.name, fingerprint: fp))
-            if let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
+            // 仅当本机确实处于活跃 GATT `.connected` 持主态且近期有真实本地读数时，才在 Bonjour TXT 宣称已连接，
+            // 杜绝被动扫到 1 包广播就虚报 connected 导致对端误让渡停扫
+            if singleScanner.isTargetConnected(dev.id),
+               let localSeen = singleKeyStates[dev.id]?.localLastSeenAt,
                now.timeIntervalSince(localSeen) <= 12.0 {
                 activeFPs.insert(fp)
             }
@@ -140,6 +143,7 @@ extension MacAppController {
             let keepLocalOpenForProbe = MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
                 isScreenLocked: lockedNow,
                 isApproachArmed: isApproachUnlockActive && state.isApproachArmed,
+                hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture,
                 peerRSSI: rssi,
                 lastProbePeerRSSI: state.lastLanProbePeerRSSI,
                 probeWindowStart: state.lockedLanProbeWindowStart,
@@ -150,8 +154,10 @@ extension MacAppController {
             if keepLocalOpenForProbe {
                 if state.lockedLanProbeWindowStart == nil {
                     state.lockedLanProbeWindowStart = now
-                    DebugTrace.shared.log(
-                        "LAN",
+                    DebugTrace.shared.logThrottled(
+                        key: "lan.probe_open.\(dev.id)",
+                        minInterval: 5.0,
+                        category: "LAN",
                         "probe_window_open id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) peerRSSI=\(rssi) lastProbePeer=\(state.lastLanProbePeerRSSI.map(String.init) ?? "nil")"
                     )
                 }

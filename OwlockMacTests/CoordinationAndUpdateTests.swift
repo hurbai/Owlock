@@ -233,11 +233,45 @@ final class MacLanCoordinatorTests: XCTestCase {
         XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
             isScreenLocked: true,
             isApproachArmed: true,
+            hasConfirmedDeepDeparture: true,
             peerRSSI: -80,
             lastProbePeerRSSI: -95,
             probeWindowStart: nil,
             lastProbeRequestedAt: probeSentAt,
             now: probeSentAt.addingTimeInterval(8.0)
+        ))
+
+        // Deep departure confirmed + peer still in far-field noise (<= -84 dBm) stays quiet even after 30s silence resets lastProbePeerRSSI to nil
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasConfirmedDeepDeparture: true,
+            peerRSSI: -92,
+            lastProbePeerRSSI: nil,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: .distantPast,
+            now: probeSentAt.addingTimeInterval(60.0)
+        ))
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasConfirmedDeepDeparture: true,
+            peerRSSI: -84,
+            lastProbePeerRSSI: nil,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: .distantPast,
+            now: probeSentAt.addingTimeInterval(60.0)
+        ))
+        // As soon as peer rises above -84 dBm (-83 dBm) with lastProbePeerRSSI == nil, probe opens immediately
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasConfirmedDeepDeparture: true,
+            peerRSSI: -83,
+            lastProbePeerRSSI: nil,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: .distantPast,
+            now: probeSentAt.addingTimeInterval(60.0)
         ))
     }
 
