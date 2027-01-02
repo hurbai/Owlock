@@ -253,8 +253,17 @@ struct SettingsPageView: View {
             Divider().opacity(0.6)
 
             ToggleRow(title: lang.s("settings.passwordless_sudo"), isOn: $controller.sudoUnlockEnabled)
+                .disabled(!controller.isEnabled)
+                .opacity(controller.isEnabled ? 1.0 : 0.55)
 
-            if controller.sudoUnlockEnabled && !controller.isSudoPamInstalled {
+            if !controller.isEnabled && controller.sudoUnlockEnabled {
+                Text(lang.s("settings.sudo_requires_master_switch"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if controller.isEnabled && controller.sudoUnlockEnabled && !controller.isSudoPamInstalled {
                 HStack(spacing: 6) {
                     Text(lang.s("settings.run_pam_install_script_once"))
                         .font(.system(size: 10.5))

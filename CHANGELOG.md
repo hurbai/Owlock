@@ -4,6 +4,38 @@
 
 ---
 
+## [v1.0.40] - 2027-01-03
+
+### 安全加固
+- **强化 `sudo` PAM 代码签名链校验（拒绝 ad-hoc 冒充）**：
+  - `OwlockPAM/pam_owlock.c` 校验要求收紧为 `identifier "com.hurbai.owlock.mac" and anchor trusted`，拒绝临时 ad-hoc 签名假进程冒充；同步在 `README.md` / `README_EN.md` 中客观说明无付费 Apple 开发者账号模式下的安全边界。
+- **收紧 `sudo` 授权前置条件与服务端健壮性**：
+  - `handleSudoAuthRequest` 新增「屏幕必须处于已解锁状态」校验，并改用本机真实平滑滤波值 `bestFreshLocalFilteredSingleKey`（8 秒新鲜窗），防锁屏态 SSH 提权、防局域网中继与防单包毛刺；
+  - 绑定新设备时同步初始化 `localEffectiveRSSI` 与 `localFilteredRSSI`；
+  - 设置页在总开关「自动解锁 Mac」关闭时自动置灰 `sudo` 开关并展示清晰提示（同步简中/繁中/英文三语）；
+  - `SudoAuthServer` 增加单调递增 `serverGeneration` 防快速重启时的 fd 竞态。
+- **防止密码中途漏打进桌面应用 & 内存缓冲清零**：
+  - `MacUnlocker` 逐字输入密码前（退格前、每字符前、回车前）增加双条件复查（`!isScreenStillLocked() && !IsSecureEventInputEnabled()`），若中途通过 Touch ID / Apple Watch 提前解锁桌面，立即中止输入且绝不误伤锁屏过渡帧；
+  - 改按完整 Unicode 标量发送 UTF-16（兼容 Emoji / 非 BMP 代理对字符），放宽第 2 轮退格上限，并在作用域退出时通过 `memset_s` 及时清零原始密码字节缓冲。
+- **应用内更新防降级重放 & 环境限制**：
+  - `MacUpdateManager` 解压后校验包内 `CFBundleShortVersionString` 不低于目标版本；将 `OWLOCK_UPDATE_FEED_URL` 本地覆盖限制在 `#if DEBUG` 构建。
+
+### 修复与稳定性增强
+- **局域网协作端点换端口自动重连与 Bonjour 故障自愈**：
+  - `MacLanCoordinator.PeerInfo.==` 补全 `endpoint` 比较，`OutgoingSubscription` 检测到对端端口变更时立即重连；
+  - `listener` / `browser` 进入 `.failed` 后按递增退避（2s → 5s → 15s）自动重建恢复；
+  - 泛化设备名黑名单补全 `"iphone"` / `"apple watch"` / `"ipad"`，并在本机绑定多台同名设备时自动跳过重复指纹共享，避免内部串线。
+- **保守武装、断链防误锁与周边体验修复**：
+  - 锁屏态重启 App 默认保持未武装（`isApproachArmed = false`），不破坏用户原本的手动锁屏意图；
+  - 亮屏态 `linkLostAt` 宽限统一至少 10 秒，降低坐桌边 iOS 偶发断链误锁抖动；
+  - 距离校准进入 `waitingForFar` 增加 90 秒超时自动取消，删钥匙/解绑时同步取消校准，防止自动锁屏无限期暂停；
+  - `SubprocessRunner` 增加 60 秒默认超时与管道排空上限，避免子/孙进程异常挂起卡死更新流程；
+  - `AppLanguage.render` 仅在 `@` 后存在真实本地化 key 时才展开，避免以 `@` 开头的蓝牙设备名被误裁切；
+  - 日志页改用后台异步加载 `loadRecentLogsAsync`，避免主线程同步读盘。
+- **单元测试扩展**：新增 `SubprocessRunner` 超时终止、`PeerInfo` 含 `endpoint` 相等性、通用名黑名单及 `@` 前缀设备名保留测试（共 53 项单元测试）。
+
+---
+
 ## [v1.0.39] - 2027-01-03
 
 ### 安全加固

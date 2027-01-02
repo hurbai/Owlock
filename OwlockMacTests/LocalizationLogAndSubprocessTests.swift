@@ -28,8 +28,12 @@ final class LocalizationLogAndSubprocessTests: XCTestCase {
         let zhHantNested = AppLanguage.zhHant.render(key: "模式：%1$@", args: ["@common.dark"])
         XCTAssertEqual(zhHantNested, "模式：深色")
 
-        // Bare "@" is preserved literally (not treated as an empty key)
+        // Bare "@" and unknown @-prefixed device names are preserved literally
         XCTAssertEqual(AppLanguage.en.render(key: "Symbol %1$@", args: ["@"]), "Symbol @")
+        XCTAssertEqual(
+            AppLanguage.en.render(key: "Key: %1$@", args: ["@Alice's iPhone"]),
+            "Key: @Alice's iPhone"
+        )
 
         // Real multi-key status template across locales
         let enMulti = AppLanguage.en.render(key: "status.monitoring_multi_keys", args: ["iPhone", "2"])
@@ -132,6 +136,19 @@ final class LocalizationLogAndSubprocessTests: XCTestCase {
 
         let quietStatus = try SubprocessRunner.runQuiet("/bin/sh", arguments: ["-c", "echo ignored; exit 0"])
         XCTAssertEqual(quietStatus, 0)
+    }
+
+    func testSubprocessRunnerTimeoutTerminatesHungChild() throws {
+        let startedAt = Date()
+        let result = try SubprocessRunner.run("/bin/sleep", arguments: ["5"], timeout: 0.3)
+        let elapsed = Date().timeIntervalSince(startedAt)
+        XCTAssertEqual(result.status, SubprocessRunner.timedOutExitStatus)
+        XCTAssertLessThan(elapsed, 2.0)
+
+        let quietStarted = Date()
+        let quietStatus = try SubprocessRunner.runQuiet("/bin/sleep", arguments: ["5"], timeout: 0.3)
+        XCTAssertEqual(quietStatus, SubprocessRunner.timedOutExitStatus)
+        XCTAssertLessThan(Date().timeIntervalSince(quietStarted), 2.0)
     }
 
     // MARK: - DebugTrace

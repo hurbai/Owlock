@@ -321,8 +321,10 @@ final class MacAppController: ObservableObject {
         var lastSeenAt: Date?
         /// 最近一次收到「本机真实蓝牙」信号的时间（保证本地 BLE 始终优先于局域网协作中继信号）
         var localLastSeenAt: Date?
-        /// 最近一次「本机真实蓝牙」的有效信号强度（绝不被局域网中继包覆盖，供 sudo 等高权限鉴权专用）
+        /// 最近一次「本机真实蓝牙」的有效信号强度（绝不被局域网中继包覆盖）
         var localEffectiveRSSI: Int?
+        /// 最近一次「本机真实蓝牙」的平滑滤波信号强度（绝不被局域网中继包覆盖，供 sudo 等高权限鉴权防单包尖峰）
+        var localFilteredRSSI: Int?
         var lastTrendProbeAt: Date = .distantPast
         var lastRecoveryAttemptAt: Date = .distantPast
         /// 主动连接因「链路超时」断开的时刻；之后一旦收到足够强的信号即清除
@@ -760,6 +762,8 @@ final class MacAppController: ObservableObject {
         state.rawRSSI = resolvedDevice.rssi
         state.lastSeenAt = Date()
         state.localLastSeenAt = state.lastSeenAt
+        state.localEffectiveRSSI = max(resolvedDevice.rssi, filtered)
+        state.localFilteredRSSI = filtered
         singleKeyStates[resolvedDevice.id] = state
 
         let now = Date()
@@ -808,6 +812,9 @@ final class MacAppController: ObservableObject {
 
     func removeSingleModeDevice(id: UUID) {
         guard let idx = singleModeDevices.firstIndex(where: { $0.id == id }) else { return }
+        if calibrationPhase != .idle {
+            cancelCalibration()
+        }
         let removed = singleModeDevices.remove(at: idx)
         singleKeyStates.removeValue(forKey: id)
         lanYieldedUntil.removeValue(forKey: id)
@@ -827,6 +834,9 @@ final class MacAppController: ObservableObject {
     }
 
     func unbindSingleModeDevice() {
+        if calibrationPhase != .idle {
+            cancelCalibration()
+        }
         singleModeDevices.removeAll()
         singleKeyStates.removeAll()
         lanYieldedUntil.removeAll()

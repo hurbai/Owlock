@@ -72,6 +72,10 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
 
     /// 从 `.lproj/Localizable.strings` 读取文案（若社区新增语言漏翻某条 key，自动兜底回退英文再回退简体中文）
     func s(_ key: String) -> String {
+        lookupExisting(key) ?? key
+    }
+
+    private func lookupExisting(_ key: String) -> String? {
         let missing = "__OWLOCK_MISSING__"
         let code = resolved.rawValue
         let primary = Self.localizedBundle(for: code).localizedString(forKey: key, value: missing, table: "Localizable")
@@ -90,16 +94,18 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
                 return fallbackZh
             }
         }
-        return key
+        return nil
     }
 
-    /// 安全格式化本地化模板（支持 `%1$@`、`%2$@` 任意词序调整及顺序 `%@`；参数以 `@` 开头时自动作为嵌套本地化 key 展开，绝无 C varargs 崩溃风险）
+    /// 安全格式化本地化模板（支持 `%1$@`、`%2$@` 任意词序调整及顺序 `%@`；
+    /// 参数以 `@` 开头且对应 key 确实存在于词典时才作为嵌套本地化 key 展开，避免以 `@` 开头的蓝牙设备名被误裁切）
     func render(key: String, args: [String]) -> String {
         let template = s(key)
         guard !args.isEmpty else { return template }
         let resolvedArgs = args.map { arg -> String in
-            if arg.hasPrefix("@"), arg.count > 1 {
-                return s(String(arg.dropFirst()))
+            if arg.hasPrefix("@"), arg.count > 1,
+               let localized = lookupExisting(String(arg.dropFirst())) {
+                return localized
             }
             return arg
         }

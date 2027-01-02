@@ -67,11 +67,23 @@ extension MacAppController {
         logEvent(key: "log.lan.relay_enabled", category: .info)
     }
 
+    /// 检测本机是否绑定了多台同名（指纹碰撞）设备；存在重复指纹时跳过该指纹的局域网共享以防本机内部串线
+    private func ambiguousLocalFingerprints() -> Set<String> {
+        var counts: [String: Int] = [:]
+        for dev in singleModeDevices {
+            guard let fp = MacLanCoordinator.fingerprint(for: dev.name) else { continue }
+            counts[fp, default: 0] += 1
+        }
+        return Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
+    }
+
     func syncLanCoordinatorKeys(now: Date = Date()) {
+        let ambiguousFPs = ambiguousLocalFingerprints()
         var descriptors: [MacLanCoordinator.LocalKeyDescriptor] = []
         var activeFPs: Set<String> = []
         for dev in singleModeDevices {
-            guard let fp = MacLanCoordinator.fingerprint(for: dev.name) else { continue }
+            guard let fp = MacLanCoordinator.fingerprint(for: dev.name),
+                  !ambiguousFPs.contains(fp) else { continue }
             descriptors.append(.init(id: dev.id, name: dev.name, fingerprint: fp))
             // 首次宣称持主必须真正处于 `.connected` 杜绝单包虚报；
             // 已处于持主态时保留 6s 例行重连宽限，避免 iOS 66s 断链 0.6s 重连空隙立刻发 send_lost 喊醒对端迎头撞车
@@ -96,6 +108,7 @@ extension MacAppController {
 
     func handleLanRelayedRSSI(fingerprint: String, rssi: Int, peerHostName: String, peerId: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
+        guard !ambiguousLocalFingerprints().contains(fingerprint) else { return }
         let now = Date()
         let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
         var yieldChanged = false
@@ -235,6 +248,7 @@ extension MacAppController {
 
     func handleLanRelayedLost(fingerprint: String, peerHostName: String) {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
+        guard !ambiguousLocalFingerprints().contains(fingerprint) else { return }
         let now = Date()
         var resumedIds: [UUID] = []
         for dev in singleModeDevices {

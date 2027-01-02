@@ -5,6 +5,7 @@ import CoreGraphics
 import Carbon
 import IOKit
 import IOKit.pwr_mgt
+import Darwin
 
 enum MacUnlocker {
     static let passwordKeychainAccount = "mac_login_password"
@@ -95,9 +96,19 @@ enum MacUnlocker {
 
         DispatchQueue.global(qos: .userInteractive).async {
             let traceStart = Date()
-            // 将 KeychainHelper.loadString 移至高优先级后台队列执行，避免锁屏时阻塞 @MainActor
-            guard let password = KeychainHelper.loadString(account: passwordKeychainAccount), !password.isEmpty else {
+            // 将 KeychainHelper.loadData 移至高优先级后台队列执行，避免锁屏时阻塞 @MainActor，
+            // 并在退出作用域时通过 memset_s 立即清零原始密码字节缓冲
+            guard var passwordData = KeychainHelper.loadData(account: passwordKeychainAccount),
+                  !passwordData.isEmpty else {
                 DebugTrace.shared.log("UNLOCK", "abort reason=keychain_load_failed")
+                finishUnlockAttempt(unlocked: false, attempt: 0)
+                return
+            }
+            defer {
+                zeroData(&passwordData)
+            }
+            guard let password = String(data: passwordData, encoding: .utf8), !password.isEmpty else {
+                DebugTrace.shared.log("UNLOCK", "abort reason=keychain_decode_failed")
                 finishUnlockAttempt(unlocked: false, attempt: 0)
                 return
             }
@@ -162,12 +173,20 @@ enum MacUnlocker {
             } else {
                 backspaces = usedKeyboardToWake ? 3 : 0
             }
-            performFrameSyncedPasswordEntry(
+            let round1Submitted = performFrameSyncedPasswordEntry(
                 password,
                 backspaces: backspaces,
                 holdUs: 3_800,
                 gapUs: 14_700
             )
+            if !round1Submitted {
+                DebugTrace.shared.log(
+                    "UNLOCK",
+                    "round1_aborted_already_unlocked elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms"
+                )
+                finishUnlockAttempt(unlocked: !isScreenStillLocked(), attempt: 0)
+                return
+            }
             DebugTrace.shared.log(
                 "UNLOCK",
                 "round1_submitted elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms"
@@ -265,8 +284,22 @@ enum MacUnlocker {
             }
 
             let round2ExistingLen = focusedSecureFieldLength()
-            let round2Backspaces = min(max(max(round2ExistingLen ?? 0, password.count) + 2, 8), 64)
-            performFrameSyncedPasswordEntry(password, backspaces: round2Backspaces, holdUs: 5_000, gapUs: 18_000)
+            let round2MaxBackspaces = max(64, password.count + 4)
+            let round2Backspaces = min(max(max(round2ExistingLen ?? 0, password.count) + 2, 8), round2MaxBackspaces)
+            let round2Submitted = performFrameSyncedPasswordEntry(
+                password,
+                backspaces: round2Backspaces,
+                holdUs: 5_000,
+                gapUs: 18_000
+            )
+            if !round2Submitted {
+                DebugTrace.shared.log(
+                    "UNLOCK",
+                    "round2_aborted_already_unlocked elapsed=\(Int(Date().timeIntervalSince(traceStart) * 1000))ms"
+                )
+                finishUnlockAttempt(unlocked: !isScreenStillLocked(), attempt: 1)
+                return
+            }
 
             let unlocked = waitUntilUnlocked(maxWait: 1.20, spinnerGrace: 0.60)
             DebugTrace.shared.log(
@@ -764,12 +797,29 @@ enum MacUnlocker {
         return max(24.0, minHz)
     }
 
+    /// 仅当「桌面已不再锁屏」且「系统安全密码输入框也已退出」双重成立时才中止输入：
+    /// - 若用户中途用 Touch ID / Apple Watch 抢先解锁，立即停止敲字防止剩余密码落入聊天框或终端；
+    /// - 若仅处于锁屏/屏保过渡帧（安全输入仍激活或锁屏标志仍为 true），绝不误掐断正常解锁。
+    private static func shouldAbortPasswordEntryForUnlockedDesktop() -> Bool {
+        !isScreenStillLocked() && !IsSecureEventInputEnabled()
+    }
+
+    private static func zeroData(_ data: inout Data) {
+        let count = data.count
+        guard count > 0 else { return }
+        data.withUnsafeMutableBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            _ = memset_s(base, count, 0, count)
+        }
+    }
+
+    @discardableResult
     private static func performFrameSyncedPasswordEntry(
         _ password: String,
         backspaces: Int,
         holdUs: useconds_t,
         gapUs: useconds_t
-    ) {
+    ) -> Bool {
         let minHz = minimumOnlineDisplayRefreshRateHz()
         let effectiveGapUs: useconds_t
         if minHz < 59.0 {
@@ -783,26 +833,37 @@ enum MacUnlocker {
 
         let source = CGEventSource(stateID: .privateState)
 
+        if shouldAbortPasswordEntryForUnlockedDesktop() {
+            return false
+        }
+
         // 1. 按需清空唤醒按键（鼠标唤醒或框为空时 backspaces=0 直接跳过）
         if backspaces > 0 {
             for _ in 0..<backspaces {
+                if shouldAbortPasswordEntryForUnlockedDesktop() {
+                    return false
+                }
                 postKey(keyCode: 51, source: source, holdUs: holdUs)
                 usleep(effectiveGapUs)
             }
             usleep(25_000)
         }
 
-        // 2. 逐字符按显示器帧周期输入（60Hz+ 为 ~18.5ms/字，30Hz 低刷屏自动放宽至 ~36ms/字）
-        for scalar in password.utf16 {
-            var char = scalar
-            guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+        // 2. 按完整 Unicode 标量逐字符输入（兼容 BMP 单码元与 Emoji/代理对双码元），每字前复查是否已解锁防密码落入桌面
+        for scalar in password.unicodeScalars {
+            if shouldAbortPasswordEntryForUnlockedDesktop() {
+                return false
+            }
+            var units = Array(scalar.utf16)
+            guard !units.isEmpty,
+                  let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                   let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
                 continue
             }
             keyDown.flags = []
             keyUp.flags = []
-            keyDown.keyboardSetUnicodeString(stringLength: 1, unicodeString: &char)
-            keyUp.keyboardSetUnicodeString(stringLength: 1, unicodeString: &char)
+            keyDown.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+            keyUp.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
             keyDown.post(tap: .cghidEventTap)
             usleep(holdUs)
             keyUp.post(tap: .cghidEventTap)
@@ -810,7 +871,11 @@ enum MacUnlocker {
         }
 
         usleep(max(20_000, effectiveGapUs))
+        if shouldAbortPasswordEntryForUnlockedDesktop() {
+            return false
+        }
         postKey(keyCode: 36, source: source, holdUs: holdUs)
+        return true
     }
 
     private static func postKey(keyCode: CGKeyCode, source: CGEventSource?, holdUs: useconds_t = 4_000) {

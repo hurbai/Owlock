@@ -15,6 +15,7 @@ enum UpdateError: LocalizedError, Sendable {
     case checksumUnavailable(filename: String)
     case checksumMismatch
     case invalidBundleIdentifier
+    case versionDowngradeRejected(bundled: String, expected: String)
 
     case extractZipFailed(String)
     case mountDMGFailed(String)
@@ -92,6 +93,13 @@ enum UpdateError: LocalizedError, Sendable {
             return language.s("update.package_sha_256_checksum_mismatch")
         case .invalidBundleIdentifier:
             return language.s("update.invalid_app_bundle_identifier_in")
+        case .versionDowngradeRejected(let bundled, let expected):
+            return Self.pick(
+                language,
+                zhHans: "更新包内版本（v\(bundled)）低于目标版本（v\(expected)），已中止更新",
+                zhHant: "更新包內版本（v\(bundled)）低於目標版本（v\(expected)），已中止更新",
+                en: "Bundled app version (v\(bundled)) is older than expected (v\(expected)); update aborted"
+            )
         case .extractZipFailed(let detail):
             return Self.pick(
                 language,
@@ -584,6 +592,17 @@ final class MacUpdateManager: NSObject, ObservableObject {
                   bundle.bundleIdentifier == Self.expectedBundleIdentifier else {
                 throw UpdateError.invalidBundleIdentifier
             }
+            let bundledVersion = Self.normalizeVersion(
+                (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+            )
+            let expectedVersion = Self.normalizeVersion(release.version)
+            guard !bundledVersion.isEmpty,
+                  Self.compareVersions(bundledVersion, expectedVersion) != .orderedAscending else {
+                throw UpdateError.versionDowngradeRejected(
+                    bundled: bundledVersion.isEmpty ? "?" : bundledVersion,
+                    expected: expectedVersion
+                )
+            }
 
             // 3. 确保本机 20 年自签名证书已就绪（优先使用独立签名钥匙串，免 codesign 密码弹窗），并重签新版 App
             state = .signing(release)
@@ -871,12 +890,14 @@ extension MacUpdateManager {
     }
 
     nonisolated static func resolveLatestReleaseURL() -> URL? {
+        #if DEBUG
         if let override = ProcessInfo.processInfo.environment["OWLOCK_UPDATE_FEED_URL"],
            let url = URL(string: override),
            let host = url.host?.lowercased(),
            host == "127.0.0.1" || host == "localhost" {
             return url
         }
+        #endif
         return URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest")
     }
 

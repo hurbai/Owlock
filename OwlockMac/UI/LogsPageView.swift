@@ -198,8 +198,14 @@ struct LogsPageView: View {
     }
 
     private func reloadLogs() {
-        recentLogs = controller.loadRecentLogs(keyOnly: logKeyOnly, limit: logKeyOnly ? 50 : 80)
-        hasLoadedLogs = true
+        let keyOnly = logKeyOnly
+        let limit = keyOnly ? 50 : 80
+        Task {
+            let loaded = await controller.loadRecentLogsAsync(keyOnly: keyOnly, limit: limit)
+            guard logKeyOnly == keyOnly else { return }
+            recentLogs = loaded
+            hasLoadedLogs = true
+        }
     }
 
     private func logColor(for kind: MacAppController.LogEntry.Kind) -> Color {

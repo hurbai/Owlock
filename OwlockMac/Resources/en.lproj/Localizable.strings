@@ -220,6 +220,7 @@
 "settings.pam_install_command_copied" = "PAM install command copied";
 "settings.password" = "Password";
 "settings.passwordless_sudo" = "Passwordless sudo";
+"settings.sudo_requires_master_switch" = "Paused while the master Auto-Unlock Mac switch is off";
 "settings.pause_media_on_leave" = "Pause Media on Leave";
 "settings.quiet_hours_no_approach_wake" = "Quiet Hours (No Approach Wake)";
 "settings.re_enter_password" = "Re-enter password";

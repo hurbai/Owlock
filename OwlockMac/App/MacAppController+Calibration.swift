@@ -34,6 +34,13 @@ extension MacAppController {
                     self.calibrationSamples.removeAll()
                     self.calibrationPhase = .waitingForFar
                     self.setEventText(key: "status.desk_recorded_dbm_click_start", [String(nearAvg)])
+                    // 防止用户在「等待远端采样」阶段遗忘离开，导致自动锁屏无限期暂停：90 秒后自动取消校准
+                    self.calibrationTimer = Timer.scheduledTimer(withTimeInterval: 90.0, repeats: false) { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.calibrationPhase == .waitingForFar else { return }
+                            self.cancelCalibration()
+                        }
+                    }
                 }
             }
         }
@@ -159,16 +166,29 @@ extension MacAppController {
         eventLogStore.loadRecentLogs(language: appLanguage, keyOnly: keyOnly, limit: limit)
     }
 
+    func loadRecentLogsAsync(keyOnly: Bool, limit: Int = 25) async -> [LogEntry] {
+        let store = eventLogStore
+        let language = appLanguage
+        return await Task.detached(priority: .userInitiated) {
+            store.loadRecentLogs(language: language, keyOnly: keyOnly, limit: limit)
+        }.value
+    }
+
     // MARK: - Launch at Login & Sudo PAM Helper
 
     func handleSudoAuthRequest(completion: @escaping (Bool) -> Void) {
-        guard isEnabled, sudoUnlockEnabled, !isPaused, !singleModeDevices.isEmpty else {
+        guard isEnabled,
+              sudoUnlockEnabled,
+              !isPaused,
+              !singleModeDevices.isEmpty,
+              !screenMonitor.isScreenLocked,
+              !MacScreenMonitor.queryCurrentLockState() else {
             completion(false)
             return
         }
 
-        // sudo 为 root 提权操作：严格仅认本机真实 BLE 测距，绝不接受局域网中继信号
-        if let best = bestFreshLocalEffectiveSingleKey(maxAge: 10.0) {
+        // sudo 为 root 提权操作：严格仅认「屏幕已解锁 + 本机真实 BLE 平滑滤波信号」（绝不接受局域网中继或单包尖峰）
+        if let best = bestFreshLocalFilteredSingleKey(maxAge: 8.0) {
             if Double(best.rssi) >= rssiThreshold {
                 recordSudoUnlockStat()
                 logEvent(key: "log.sudo.authorized", category: .sudo, args: [best.device.name, String(best.rssi)])

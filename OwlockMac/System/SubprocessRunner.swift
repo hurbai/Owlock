@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct SubprocessResult: Sendable, Equatable {
     let status: Int32
@@ -8,8 +9,11 @@ struct SubprocessResult: Sendable, Equatable {
 
 /// 安全的外部子进程执行器：
 /// - 使用 `DispatchGroup` 并发排空 `stdout` 与 `stderr` 双管道，杜绝输出超过管道缓冲上限时父子进程互相死锁；
-/// - 始终将 `standardInput` 重定向至 `/dev/null`，防止子进程等待终端输入而挂起。
+/// - 始终将 `standardInput` 重定向至 `/dev/null`，防止子进程等待终端输入而挂起；
+/// - 支持超时保护，避免子进程异常挂起或孙进程继承管道 FD 永久阻塞更新/签名流程。
 enum SubprocessRunner {
+    static let defaultTimeoutSeconds: TimeInterval = 60.0
+    static let timedOutExitStatus: Int32 = 124
 
     private final class DataBox: @unchecked Sendable {
         var data = Data()
@@ -19,7 +23,8 @@ enum SubprocessRunner {
     static func run(
         _ executable: String,
         arguments: [String] = [],
-        environment: [String: String]? = nil
+        environment: [String: String]? = nil,
+        timeout: TimeInterval = defaultTimeoutSeconds
     ) throws -> SubprocessResult {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
@@ -34,28 +39,54 @@ enum SubprocessRunner {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
+
         try proc.run()
+
+        // 父进程立即关闭管道写端，确保子进程退出后读端能收到 EOF
+        try? outPipe.fileHandleForWriting.close()
+        try? errPipe.fileHandleForWriting.close()
 
         let outBox = DataBox()
         let errBox = DataBox()
-        let group = DispatchGroup()
+        let ioGroup = DispatchGroup()
 
-        group.enter()
+        ioGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             outBox.data = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
             try? outPipe.fileHandleForReading.close()
-            group.leave()
+            ioGroup.leave()
         }
 
-        group.enter()
+        ioGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
             errBox.data = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
             try? errPipe.fileHandleForReading.close()
-            group.leave()
+            ioGroup.leave()
         }
 
-        group.wait()
-        proc.waitUntilExit()
+        let deadline: DispatchTime = timeout > 0 ? (.now() + timeout) : .distantFuture
+        if exitSemaphore.wait(timeout: deadline) == .timedOut {
+            terminateProcessTree(proc)
+            try? outPipe.fileHandleForReading.close()
+            try? errPipe.fileHandleForReading.close()
+            return SubprocessResult(
+                status: timedOutExitStatus,
+                stdout: "",
+                stderr: "Process timed out after \(String(format: "%.1f", timeout))s"
+            )
+        }
+
+        // 子进程已退出：给管道排空最多 2 秒余量，防止孙进程继承管道写端导致永久阻塞
+        let drainDeadline = DispatchTime.now() + 2.0
+        if ioGroup.wait(timeout: drainDeadline) == .timedOut {
+            try? outPipe.fileHandleForReading.close()
+            try? errPipe.fileHandleForReading.close()
+            _ = ioGroup.wait(timeout: .now() + 0.5)
+        }
 
         let stdout = String(data: outBox.data, encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -69,7 +100,8 @@ enum SubprocessRunner {
     static func runQuiet(
         _ executable: String,
         arguments: [String] = [],
-        environment: [String: String]? = nil
+        environment: [String: String]? = nil,
+        timeout: TimeInterval = defaultTimeoutSeconds
     ) throws -> Int32 {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
@@ -80,8 +112,30 @@ enum SubprocessRunner {
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
+
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
+
         try proc.run()
-        proc.waitUntilExit()
+        let deadline: DispatchTime = timeout > 0 ? (.now() + timeout) : .distantFuture
+        if exitSemaphore.wait(timeout: deadline) == .timedOut {
+            terminateProcessTree(proc)
+            return timedOutExitStatus
+        }
         return proc.terminationStatus
+    }
+
+    private static func terminateProcessTree(_ proc: Process) {
+        guard proc.isRunning else { return }
+        proc.terminate()
+        let graceEnd = Date().addingTimeInterval(0.4)
+        while proc.isRunning && Date() < graceEnd {
+            usleep(20_000)
+        }
+        if proc.isRunning {
+            kill(proc.processIdentifier, SIGKILL)
+        }
     }
 }

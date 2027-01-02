@@ -1,4 +1,5 @@
 import XCTest
+import Network
 @testable import Owlock
 
 @MainActor
@@ -52,7 +53,8 @@ final class MacLanCoordinatorTests: XCTestCase {
         // Generic placeholder names must be filtered out
         let genericNames = [
             "", "   ", "未知设备", "未知裝置", "Unknown", "unknown device",
-            "Apple Device", "Bluetooth Device"
+            "Apple Device", "Bluetooth Device",
+            "iPhone", "Apple Watch", "iPad"
         ]
         for generic in genericNames {
             XCTAssertNil(
@@ -60,6 +62,40 @@ final class MacLanCoordinatorTests: XCTestCase {
                 "Expected generic name '\(generic)' to produce nil fingerprint"
             )
         }
+    }
+
+    func testPeerInfoEqualityIncludesEndpoint() {
+        let ep1 = NWEndpoint.hostPort(host: .ipv4(.loopback), port: 12345)
+        let ep2 = NWEndpoint.hostPort(host: .ipv4(.loopback), port: 12346)
+        let a = MacLanCoordinator.PeerInfo(
+            id: "peer1",
+            hostName: "Mac mini",
+            boundKeys: ["5fbb40ae"],
+            connectedKeys: ["5fbb40ae"],
+            relayEnabled: true,
+            protocolVersion: 2,
+            endpoint: ep1
+        )
+        let bSame = MacLanCoordinator.PeerInfo(
+            id: "peer1",
+            hostName: "Mac mini",
+            boundKeys: ["5fbb40ae"],
+            connectedKeys: ["5fbb40ae"],
+            relayEnabled: true,
+            protocolVersion: 2,
+            endpoint: ep1
+        )
+        let cNewPort = MacLanCoordinator.PeerInfo(
+            id: "peer1",
+            hostName: "Mac mini",
+            boundKeys: ["5fbb40ae"],
+            connectedKeys: ["5fbb40ae"],
+            relayEnabled: true,
+            protocolVersion: 2,
+            endpoint: ep2
+        )
+        XCTAssertEqual(a, bSame)
+        XCTAssertNotEqual(a, cNewPort, "PeerInfo equality must detect endpoint port changes so clients reconnect")
     }
 
     func testLanProbePolicyBlocksCrosstalkWhenPeerCloseEnough() {

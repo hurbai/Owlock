@@ -22,6 +22,7 @@ final class SudoAuthServer {
 
     private static let queueSpecificKey = DispatchSpecificKey<Void>()
     private var serverFD: Int32 = -1
+    private var serverGeneration: UInt64 = 0
     private var boundSocketIdentity: (dev: dev_t, ino: ino_t)?
     private var acceptSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "com.hurbai.owlock.sudo-server", qos: .userInteractive)
@@ -100,12 +101,14 @@ final class SudoAuthServer {
                 _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
             }
 
+            self.serverGeneration &+= 1
+            let capturedGen = self.serverGeneration
             self.serverFD = fd
 
             let capturedFD = fd
             let source = DispatchSource.makeReadSource(fileDescriptor: capturedFD, queue: queue)
             source.setEventHandler { [weak self] in
-                self?.acceptPendingConnections(from: capturedFD)
+                self?.acceptPendingConnections(from: capturedFD, generation: capturedGen)
             }
             // cancelHandler 仅关闭旧文件描述符，绝不异步 unlink socketPath，避免误删后续 start() 新绑定的同名套接字
             source.setCancelHandler {
@@ -124,6 +127,7 @@ final class SudoAuthServer {
 
     private func stopOnQueue() {
         let hadActiveServer = (serverFD >= 0) || (acceptSource != nil)
+        serverGeneration &+= 1
         serverFD = -1
         if let source = acceptSource {
             acceptSource = nil
@@ -146,9 +150,9 @@ final class SudoAuthServer {
         }
     }
 
-    private func acceptPendingConnections(from listeningFD: Int32) {
-        guard serverFD == listeningFD, listeningFD >= 0 else { return }
-        while serverFD == listeningFD {
+    private func acceptPendingConnections(from listeningFD: Int32, generation: UInt64) {
+        guard serverGeneration == generation, serverFD == listeningFD, listeningFD >= 0 else { return }
+        while serverGeneration == generation && serverFD == listeningFD {
             let clientFD = accept(listeningFD, nil, nil)
             if clientFD < 0 {
                 if errno == EINTR {

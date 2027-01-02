@@ -199,7 +199,7 @@ extension MacAppController {
         return best
     }
 
-    /// 仅返回「本机真实蓝牙」测得的新鲜有效信号，绝不接受局域网中继数据（供 sudo 等高权限鉴权专用）
+    /// 仅返回「本机真实蓝牙」测得的新鲜有效信号，绝不接受局域网中继数据
     func bestFreshLocalEffectiveSingleKey(now: Date = Date(), maxAge: TimeInterval = 10.0) -> (device: SingleModeDevice, rssi: Int)? {
         var best: (device: SingleModeDevice, rssi: Int)? = nil
         for dev in singleModeDevices {
@@ -209,6 +209,21 @@ extension MacAppController {
                   let eff = state.localEffectiveRSSI else { continue }
             if best == nil || eff > best!.rssi {
                 best = (dev, eff)
+            }
+        }
+        return best
+    }
+
+    /// 仅返回「本机真实蓝牙」的平滑滤波信号，绝不接受局域网中继数据且防单包尖峰（供 sudo 等高权限鉴权专用）
+    func bestFreshLocalFilteredSingleKey(now: Date = Date(), maxAge: TimeInterval = 8.0) -> (device: SingleModeDevice, rssi: Int)? {
+        var best: (device: SingleModeDevice, rssi: Int)? = nil
+        for dev in singleModeDevices {
+            guard let state = singleKeyStates[dev.id],
+                  let seen = state.localLastSeenAt,
+                  now.timeIntervalSince(seen) <= maxAge,
+                  let filtered = state.localFilteredRSSI else { continue }
+            if best == nil || filtered > best!.rssi {
+                best = (dev, filtered)
             }
         }
         return best
@@ -229,9 +244,11 @@ extension MacAppController {
 
         let lockedAtLaunch = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
         if lockedAtLaunch {
+            // 锁屏态下启动/重启 App 时保守初始化为未武装，避免崩溃或更新重启瞬间直接解开用户原本手动锁着的屏；
+            // 若手机确实已离开，后续 watchdog / 离开检测会自动武装，碰键鼠解锁不受影响
             for dev in singleModeDevices {
                 var state = SingleKeySignalState()
-                state.isApproachArmed = true
+                state.isApproachArmed = false
                 singleKeyStates[dev.id] = state
             }
         }
@@ -325,6 +342,8 @@ extension MacAppController {
                     if needsDepartureReset {
                         state.smoother.reset()
                         state.filteredRSSI = nil
+                        state.localEffectiveRSSI = nil
+                        state.localFilteredRSSI = nil
                         state.hasConfirmedDeepDeparture = true
                         state.deepDepartureSince = nil
                         state.farWeakWhileLockedSince = nil
@@ -389,9 +408,8 @@ extension MacAppController {
                 && sinceLanHandover >= 0
                 && sinceLanHandover < MacLanCoordinator.LanProbePolicy.handoverSilenceLockGraceSeconds
             let silenceLimit = max(autoLockDelaySeconds + 10.0, 15.0) + ((hasActiveRelayPeer || inLanHandoverGrace) ? 5.0 : 0.0)
-            let linkLostGrace: TimeInterval = (hasSharedRelayPeer || inLanHandoverGrace)
-                ? max(autoLockDelaySeconds, 10.0)
-                : autoLockDelaySeconds
+            // 亮屏态下给 iOS 偶发链路超时留足至少 10 秒重连恢复宽限，避免坐桌边未移动时误锁再秒解抖动
+            let linkLostGrace: TimeInterval = max(autoLockDelaySeconds, 10.0)
 
             // 亮屏预警自救：在触达 15 秒判离锁屏前（静默 >= 6.5 秒即介入），主动解除卡死的 .connecting/假在线并刷新扫描
             for dev in singleModeDevices {
@@ -530,6 +548,7 @@ extension MacAppController {
         if !isLanRelay {
             state.localLastSeenAt = now
             state.localEffectiveRSSI = max(rawRSSI, filteredRSSI)
+            state.localFilteredRSSI = filteredRSSI
             state.lastYieldedPassiveHitAt = nil
             state.lockedLanProbeWindowStart = nil
             if activeLanRelayPeerName != nil {

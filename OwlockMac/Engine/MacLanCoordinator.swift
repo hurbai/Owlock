@@ -32,6 +32,7 @@ final class MacLanCoordinator {
                 && lhs.connectedKeys == rhs.connectedKeys
                 && lhs.relayEnabled == rhs.relayEnabled
                 && lhs.protocolVersion == rhs.protocolVersion
+                && lhs.endpoint == rhs.endpoint
         }
     }
 
@@ -335,6 +336,7 @@ final class MacLanCoordinator {
     private final class OutgoingSubscription {
         let peerId: String
         let peerHostName: String
+        let endpoint: NWEndpoint
         let connection: NWConnection
         var subscribedKeys: Set<String>
         var buffer = Data()
@@ -343,15 +345,21 @@ final class MacLanCoordinator {
         var lastDataReceivedAt = Date()
         var pendingPingSentAt: Date? = nil
 
-        init(peerId: String, peerHostName: String, connection: NWConnection, keys: Set<String>) {
+        init(peerId: String, peerHostName: String, endpoint: NWEndpoint, connection: NWConnection, keys: Set<String>) {
             self.peerId = peerId
             self.peerHostName = peerHostName
+            self.endpoint = endpoint
             self.connection = connection
             self.subscribedKeys = keys
         }
     }
     private var outgoingSubscriptions: [String: OutgoingSubscription] = [:]
     private var retryTimers: [String: Timer] = [:]
+    private var listenerRetryTimer: Timer?
+    private var browserRetryTimer: Timer?
+    private var listenerRetryAttempt: Int = 0
+    private var browserRetryAttempt: Int = 0
+    private static let bonjourRetryDelays: [TimeInterval] = [2.0, 5.0, 15.0]
 
     init(instanceId overrideInstanceId: String? = nil) {
         if let overrideInstanceId, !overrideInstanceId.isEmpty {
@@ -370,6 +378,8 @@ final class MacLanCoordinator {
     }
 
     deinit {
+        listenerRetryTimer?.invalidate()
+        browserRetryTimer?.invalidate()
         for timer in retryTimers.values {
             timer.invalidate()
         }
@@ -391,7 +401,8 @@ final class MacLanCoordinator {
         guard !normalized.isEmpty else { return nil }
         let genericNames: Set<String> = [
             "未知设备", "未知裝置", "unknown", "unknown device",
-            "apple device", "bluetooth device"
+            "apple device", "bluetooth device",
+            "iphone", "apple watch", "ipad"
         ]
         if genericNames.contains(normalized) {
             return nil
@@ -628,6 +639,12 @@ final class MacLanCoordinator {
 
     func stop(resetLogDedup: Bool = true) {
         tearDownAllRelayConnections(resetLogDedup: resetLogDedup)
+        listenerRetryTimer?.invalidate()
+        listenerRetryTimer = nil
+        browserRetryTimer?.invalidate()
+        browserRetryTimer = nil
+        listenerRetryAttempt = 0
+        browserRetryAttempt = 0
         browser?.cancel()
         browser = nil
         listener?.cancel()
@@ -720,10 +737,19 @@ final class MacLanCoordinator {
         )
         newListener.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
-                if case .failed(let error) = state {
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    self.listenerRetryAttempt = 0
+                    self.listenerRetryTimer?.invalidate()
+                    self.listenerRetryTimer = nil
+                case .failed(let error):
                     DebugTrace.shared.log("LAN_NET", "listener_failed err=\(Self.briefError(error))")
-                    self?.listener?.cancel()
-                    self?.listener = nil
+                    self.listener?.cancel()
+                    self.listener = nil
+                    self.scheduleBonjourRecovery(isListener: true)
+                default:
+                    break
                 }
             }
         }
@@ -743,10 +769,19 @@ final class MacLanCoordinator {
         let newBrowser = NWBrowser(for: descriptor, using: params)
         newBrowser.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
-                if case .failed(let error) = state {
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    self.browserRetryAttempt = 0
+                    self.browserRetryTimer?.invalidate()
+                    self.browserRetryTimer = nil
+                case .failed(let error):
                     DebugTrace.shared.log("LAN_NET", "browser_failed err=\(Self.briefError(error))")
-                    self?.browser?.cancel()
-                    self?.browser = nil
+                    self.browser?.cancel()
+                    self.browser = nil
+                    self.scheduleBonjourRecovery(isListener: false)
+                default:
+                    break
                 }
             }
         }
@@ -757,6 +792,41 @@ final class MacLanCoordinator {
         }
         newBrowser.start(queue: .main)
         browser = newBrowser
+    }
+
+    private func scheduleBonjourRecovery(isListener: Bool) {
+        guard discoveryEnabled, !localKeys.isEmpty else { return }
+        if isListener {
+            listenerRetryTimer?.invalidate()
+            let idx = min(listenerRetryAttempt, Self.bonjourRetryDelays.count - 1)
+            let delay = Self.bonjourRetryDelays[idx]
+            listenerRetryAttempt += 1
+            DebugTrace.shared.log("LAN_NET", "listener_retry_scheduled delay=\(String(format: "%.0f", delay))s attempt=\(listenerRetryAttempt)")
+            listenerRetryTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.listenerRetryTimer = nil
+                    if self.discoveryEnabled && !self.localKeys.isEmpty && self.listener == nil {
+                        self.startListener()
+                    }
+                }
+            }
+        } else {
+            browserRetryTimer?.invalidate()
+            let idx = min(browserRetryAttempt, Self.bonjourRetryDelays.count - 1)
+            let delay = Self.bonjourRetryDelays[idx]
+            browserRetryAttempt += 1
+            DebugTrace.shared.log("LAN_NET", "browser_retry_scheduled delay=\(String(format: "%.0f", delay))s attempt=\(browserRetryAttempt)")
+            browserRetryTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.browserRetryTimer = nil
+                    if self.discoveryEnabled && !self.localKeys.isEmpty && self.browser == nil {
+                        self.startBrowser()
+                    }
+                }
+            }
+        }
     }
 
     private func handleBrowseResults(_ results: Set<NWBrowser.Result>) {
@@ -1031,16 +1101,24 @@ final class MacLanCoordinator {
             retryTimers.removeValue(forKey: peerId)
         }
 
-        // 建立或更新需要的订阅（若某对端正处于失败退避计时中，待退避到期后再重连）
+        // 建立或更新需要的订阅（若对端 Bonjour 端点已变更则立即切换重连；若正处于失败退避计时中，待退避到期后再重连）
         for (peerId, target) in desired {
             if let existing = outgoingSubscriptions[peerId] {
-                if existing.subscribedKeys != target.keys {
-                    existing.subscribedKeys = target.keys
-                    if existing.isReady {
-                        sendSubscribePacket(to: existing)
+                if existing.endpoint != target.peer.endpoint {
+                    DebugTrace.shared.log("LAN_NET", "client_endpoint_changed peer=\(target.peer.hostName) peerId=\(peerId)")
+                    existing.connection.cancel()
+                    outgoingSubscriptions.removeValue(forKey: peerId)
+                    retryTimers[peerId]?.invalidate()
+                    retryTimers.removeValue(forKey: peerId)
+                } else {
+                    if existing.subscribedKeys != target.keys {
+                        existing.subscribedKeys = target.keys
+                        if existing.isReady {
+                            sendSubscribePacket(to: existing)
+                        }
                     }
+                    continue
                 }
-                continue
             }
             if retryTimers[peerId] != nil {
                 continue
@@ -1058,6 +1136,7 @@ final class MacLanCoordinator {
         let sub = OutgoingSubscription(
             peerId: peer.id,
             peerHostName: peer.hostName,
+            endpoint: peer.endpoint,
             connection: conn,
             keys: keys
         )

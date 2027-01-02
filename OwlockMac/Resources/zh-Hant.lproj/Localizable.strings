@@ -220,6 +220,7 @@
 "settings.pam_install_command_copied" = "已複製 PAM 安裝指令，貼上到終端機執行即可";
 "settings.password" = "開機密碼";
 "settings.passwordless_sudo" = "終端機 sudo 免密";
+"settings.sudo_requires_master_switch" = "總開關「自動解鎖 Mac」已關閉，終端機 sudo 免密已暫停生效";
 "settings.pause_media_on_leave" = "離開時暫停媒體播放";
 "settings.quiet_hours_no_approach_wake" = "夜間免亮屏時段";
 "settings.re_enter_password" = "重新錄入解鎖密碼";

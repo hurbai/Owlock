@@ -47,8 +47,10 @@ static bool verify_peer_code_signature(pid_t peer_pid) {
     }
 
     SecRequirementRef requirement = NULL;
+    // 要求对端必须是带有受信任证书链（如 Apple Developer 或本机已信任的 Owlock Local Signer）
+    // 且 Bundle ID 为 com.hurbai.owlock.mac 的有效签名进程，拒绝临时 ad-hoc 签名伪造
     status = SecRequirementCreateWithString(
-        CFSTR("identifier \"com.hurbai.owlock.mac\""),
+        CFSTR("identifier \"com.hurbai.owlock.mac\" and anchor trusted"),
         kSecCSDefaultFlags,
         &requirement
     );
