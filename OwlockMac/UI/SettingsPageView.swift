@@ -252,35 +252,6 @@ struct SettingsPageView: View {
 
             Divider().opacity(0.6)
 
-            ToggleRow(title: lang.s("settings.passwordless_sudo"), isOn: $controller.sudoUnlockEnabled)
-                .disabled(!controller.isEnabled)
-                .opacity(controller.isEnabled ? 1.0 : 0.55)
-
-            if !controller.isEnabled && controller.sudoUnlockEnabled {
-                Text(lang.s("settings.sudo_requires_master_switch"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if controller.isEnabled && controller.sudoUnlockEnabled && !controller.isSudoPamInstalled {
-                HStack(spacing: 6) {
-                    Text(lang.s("settings.run_pam_install_script_once"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(OwlockTheme.uiOrange(colorScheme))
-                    Spacer()
-                    Button(lang.s("settings.copy")) {
-                        let cmd = controller.installSudoPamCommand
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(cmd, forType: .string)
-                        controller.setEventText(key: "settings.pam_install_command_copied")
-                    }
-                    .controlSize(.mini)
-                }
-            }
-
-            Divider().opacity(0.6)
-
             VStack(alignment: .leading, spacing: 3) {
                 ToggleRow(
                     title: lang.s("settings.lan_multi_mac_conflict_alert"),

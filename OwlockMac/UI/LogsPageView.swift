@@ -52,10 +52,10 @@ struct LogsPageView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(OwlockTheme.uiGreen(colorScheme))
                 Text(lang.f(
-                    "logs.unlocks_1st_sudo",
+                    "logs.unlocks_1st_locks",
                     String(stats.totalUnlocks),
                     String(stats.firstRoundHitRate),
-                    String(stats.sudoUnlocks)
+                    String(stats.autoLocks)
                 ))
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -63,7 +63,7 @@ struct LogsPageView: View {
                 .minimumScaleFactor(0.8)
             }
             Spacer(minLength: 4)
-            if stats.totalUnlocks > 0 || stats.sudoUnlocks > 0 || stats.autoLocks > 0 {
+            if stats.totalUnlocks > 0 || stats.autoLocks > 0 {
                 Button {
                     controller.resetUnlockStats()
                 } label: {

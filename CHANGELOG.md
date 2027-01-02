@@ -4,6 +4,28 @@
 
 ---
 
+## [v1.0.41] - 2027-01-03
+
+### 架构精简与安全加固
+- **移除终端 `sudo` PAM 免密功能**：
+  - 移除 `SudoAuthServer`、`OwlockPAM/pam_owlock.c`、`install_sudo_pam.sh` / `uninstall_sudo_pam.sh` 及设置页对应开关，应用回归纯用户态运行，彻底消除本地 `/tmp` Socket 提权攻击面；
+  - 保留 `scripts/uninstall_all.sh` 与 `scripts/cleanup_owlock.sh` 对旧版 PAM 残留文件的清理逻辑，保留历史日志 `.sudo` 类型解析兼容，统计栏改为展示自动解锁次数、首轮命中率与自动锁屏次数。
+- **更新提权替换防 TOCTOU**：
+  - `AppBundleInstaller` 走管理员提权替换 `/Applications/Owlock.app` 时不再在用户可写临时目录落盘 `.sh` 脚本，改为将静态命令体与单引号位置参数直接内联传入 `do shell script`，消除输密码窗口期篡改风险。
+- **局域网协作一阶段入站与消息校验（兼容新旧版本）**：
+  - `MacLanCoordinator` 入站订阅仅接受 Bonjour 已发现、启用了中继且 `boundKeys` 与本机存在交集的对端，单对端仅保留 1 条活跃订阅（重连自动回收旧槽位防止占满上限）；
+  - 客户端收到中继消息（`rssi` / `lost` / `yield`）严格校验 `fp` 必须属于当前订阅集合，超出直接丢弃。
+
+### 健壮性与观测增强
+- **离开自动锁屏结果复核与单次补锁**：
+  - `executeAutoLeaveLock` 在触发非屏保锁屏动作约 2 秒后复查系统锁屏状态，若私有锁屏 API 偶发未生效且键鼠仍空闲、全部钥匙仍不在安全范围，最多补锁 1 次并记录告警日志。
+- **零副作用调试观测日志与设计注释**：
+  - 在屏保窗口命中（`saver_window_hit`）、建连 `< 0.3s` 内非主动断链（`stale_disconnect_suspect`）及夜间免打扰被动唤醒（`quiet_hours_passive_wake`）处补充 `DebugTrace` 观测日志，不改动现有解锁时序与蓝牙状态机；
+  - 补全 `evaluateSingleKeyApproachUnlock` 中 LAN 分支设计意图注释。
+- **单元测试**：新增内联管理员替换命令语法/转义校验与 LAN 入站订阅校验测试（共 54 项单元测试全部通过）。
+
+---
+
 ## [v1.0.40] - 2027-01-03
 
 ### 安全加固

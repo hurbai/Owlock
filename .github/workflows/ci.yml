@@ -143,17 +143,6 @@ jobs:
           echo "$ARCH_INFO" | grep -q "x86_64"
           echo "$ARCH_INFO" | grep -q "arm64"
 
-          echo ">>> Verifying bundled sudo PAM resources..."
-          for rel in \
-            "Contents/Resources/scripts/install_sudo_pam.sh" \
-            "Contents/Resources/scripts/uninstall_sudo_pam.sh" \
-            "Contents/Resources/OwlockPAM/pam_owlock.c"; do
-            if [[ ! -f "$APP/$rel" ]]; then
-              echo "ERROR: Missing bundled resource: $rel"
-              exit 1
-            fi
-          done
-
           echo ">>> Verifying zero local home-path leaks in Release binary..."
           if strings "$BIN" | grep -F "/Users/"; then
             echo "ERROR: Found leaked local path in Release binary!"

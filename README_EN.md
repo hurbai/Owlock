@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Native macOS Bluetooth Proximity Auto-Unlock & Auto-Lock on Leave (No Phone App Required)</strong><br/>
-  100% Local & Offline · Multi-Key Support (iPhone / Apple Watch) · Anti-False-Lock Guards, Shortcuts Automation & Terminal <code>sudo</code> Auth
+  100% Local & Offline · Multi-Key Support (iPhone / Apple Watch) · Anti-False-Lock Guards, Shortcuts Automation & Same-Desk Multi-Mac LAN Sharing
 </p>
 
 <p align="center">
@@ -38,7 +38,6 @@
   - Choose from **Lock Only / Lock & Sleep Display / Start Screensaver** on leave, optionally auto-pause media, and trigger macOS **Shortcuts** on both leave and return.
 - **Multi-Mac Desk Collaboration over Local LAN (Optional, Off by Default)**: Uses pure local Bonjour (`_owlock._tcp`) to alert you when multiple Macs claim the same Bluetooth key and optionally share real-time RSSI over your LAN with RSSI master election, local BLE yielding, weak-signal handoff, and `ping`/`pong` heartbeats.
 - **Structured Multilingual Logs & Self-Diagnostics**: Inspect live structured logs (`mac_events.jsonl` / `mac_events.log`) right inside the popover with instant Simplified Chinese / Traditional Chinese / English switching, local unlock statistics, and proactive notifications if Accessibility or Bluetooth permissions are revoked.
-- **Terminal `sudo` Proximity Auth (Optional)**: Powered by native macOS `/etc/pam.d/sudo_local` and a locally compiled universal (`arm64` + `x86_64`) `pam_owlock.so`. Authorizes `sudo` instantly while your key is nearby and falls back cleanly to password entry when away.
 - **Native In-App Updates & Local Signing**: Built-in GitHub Releases update checker with strict SHA-256 verification and atomic replacement. Uses a local 20-year self-signed certificate (`Owlock Local Signer`) to preserve Accessibility, Bluetooth, and Keychain continuity across updates without a paid Apple Developer account.
 - **Offline Privacy First**: Zero telemetry, zero analytics, zero cloud servers. Network activity is strictly limited to user-controllable GitHub Releases update checks and opt-in local-network Bonjour sharing. Your login password is stored exclusively in the local macOS Keychain.
 
@@ -92,20 +91,6 @@ You can also open `Owlock.xcodeproj` in Xcode, select the `OwlockMac` scheme, an
    - Enter your Mac login password (encrypted locally in your macOS Keychain; never modifies your system password);
    - Select your **iPhone** or **Apple Watch** from the nearby Bluetooth list (add up to 3 keys).
 
-### Optional: Enable Terminal `sudo` Proximity Auth
-
-No precompiled binaries are committed to the repository. Release `.dmg` bundles already ship `scripts/install_sudo_pam.sh`, `scripts/uninstall_sudo_pam.sh`, and [`OwlockPAM/pam_owlock.c`](OwlockPAM/pam_owlock.c) inside `Owlock.app/Contents/Resources/`, so you do not need to clone the repo—just copy the command from Owlock's Settings page or run:
-
-```bash
-# For .dmg / direct-install users (no git clone required)
-sudo zsh /Applications/Owlock.app/Contents/Resources/scripts/install_sudo_pam.sh
-
-# From a local source checkout
-sudo ./scripts/install_sudo_pam.sh
-```
-
-The script invokes your local `clang` toolchain to compile a universal (`arm64` + `x86_64`) `pam_owlock.so` on the spot and installs it into `/usr/local/lib/pam/pam_owlock.so` and `/etc/pam.d/sudo_local`.
-
 ---
 
 ## Security Model & FAQ
@@ -114,13 +99,13 @@ The script invokes your local `clang` toolchain to compile a universal (`arm64` 
 Owlock is an independent open-source project without a $99/year Apple Developer account. With temporary ad-hoc signing, every in-app update changes the binary's code identity, causing macOS to revoke Accessibility and Bluetooth permissions. Generating a machine-local 20-year self-signed certificate (`Owlock Local Signer`, stored in `~/Library/Application Support/Owlock/signer.keychain-db`) and adding it as a user-level code-signing trust root (`trustRoot` / `codeSign`) gives future in-app updates a consistent identity on your Mac so your permissions stay intact. Note: this is an explicit trade-off for unsigned open-source distribution that adds a local code-signing trust root on your Mac; run `./scripts/uninstall_all.sh` at any time to completely remove the certificate and its trust settings.
 
 ### 2. Where is my login password stored, and is it safe?
-Your password is stored exclusively in your local **macOS Login Keychain** via native Keychain APIs with a strict Access Control List (ACL) restricted to Owlock. It is **never written to disk files, never logged**, and **never transmitted over the network**—even when optional LAN signal sharing is enabled (off by default; intended for trusted private LANs only, exchanging only RSSI readings and device identifiers; both approach auto-unlock and terminal `sudo` authorization strictly require local Bluetooth measurements, and `sudo` additionally requires an unlocked desktop plus PAM peer UID and trusted code-signature verification `identifier "com.hurbai.owlock.mac" and anchor trusted`. Note that under unsigned self-signing, the local signer keychain passphrase remains readable by your own user account; if your threat model includes same-UID malware privilege escalation, keep passwordless `sudo` disabled).
+Your password is stored exclusively in your local **macOS Login Keychain** via native Keychain APIs with a strict Access Control List (ACL) restricted to Owlock. It is **never written to disk files, never logged**, and **never transmitted over the network**—even when optional LAN signal sharing is enabled (off by default; intended for trusted private LANs only, exchanging only RSSI readings and device identifiers; approach auto-unlock strictly requires local Bluetooth measurements).
 
 ### 3. Why might macOS ask me to click "Always Allow" once on the desktop after an update (without an Apple Developer account)?
 Without a paid Apple Developer certificate, macOS `securityd` requires a single explicit desktop confirmation after an updated binary accesses a strictly-scoped Keychain item. Clicking **"Always Allow"** once lets Owlock complete strict ownership handoff to the new version, ensuring lock-screen auto-unlock runs with zero prompts thereafter.
 
 ### 4. How do I perform a 100% clean uninstall with zero leftovers?
-Run the complete uninstaller to remove `Owlock.app`, the Keychain password entry, the local `Owlock Local Signer` certificate and trust record, preferences, TCC privacy entries, the `sudo` PAM module, and all caches/logs:
+Run the complete uninstaller to remove `Owlock.app`, the Keychain password entry, the local `Owlock Local Signer` certificate and trust record, preferences, TCC privacy entries, and all caches/logs (plus any legacy files from earlier versions):
 
 ```bash
 # From a local checkout
@@ -130,13 +115,13 @@ Run the complete uninstaller to remove `Owlock.app`, the Keychain password entry
 zsh -c "$(curl -fsSL https://raw.githubusercontent.com/hurbai/Owlock/main/scripts/uninstall_all.sh)"
 ```
 
-> **Note**: If you only want to remove runtime logs, the temporary `sudo` socket, and the `sudo` PAM module while **keeping** your `Owlock Local Signer` certificate and `/Applications/Owlock.app`, use `./scripts/cleanup_owlock.sh` instead.
+> **Note**: If you only want to remove runtime logs and legacy runtime files while **keeping** your `Owlock Local Signer` certificate and `/Applications/Owlock.app`, use `./scripts/cleanup_owlock.sh` instead.
 
 ---
 
 ## Uninstall
 
-To completely remove Owlock and every associated Keychain entry, local signing certificate, preference, cache, and `sudo` PAM configuration:
+To completely remove Owlock and every associated Keychain entry, local signing certificate, preference, and cache:
 
 ```bash
 ./scripts/uninstall_all.sh

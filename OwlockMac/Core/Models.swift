@@ -73,18 +73,15 @@ struct UnlockStats: Codable, Equatable, Sendable {
 
     var totalUnlocks: Int
     var firstRoundUnlocks: Int
-    var sudoUnlocks: Int
     var autoLocks: Int
 
     init(
         totalUnlocks: Int = 0,
         firstRoundUnlocks: Int = 0,
-        sudoUnlocks: Int = 0,
         autoLocks: Int = 0
     ) {
         self.totalUnlocks = totalUnlocks
         self.firstRoundUnlocks = firstRoundUnlocks
-        self.sudoUnlocks = sudoUnlocks
         self.autoLocks = autoLocks
     }
 

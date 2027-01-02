@@ -1035,6 +1035,24 @@ final class MacLanCoordinator {
         }
     }
 
+    /// 入站订阅一阶段校验（无协议变更）：
+    /// 仅允许 Bonjour 已发现、同样启用了中继、且 `boundKeys` 与本机存在交集的对端订阅交集内的指纹集合。
+    static func validatedIncomingSubscriptionKeys(
+        peerId: String,
+        requestedKeys: [String],
+        localKeys: Set<String>,
+        knownPeers: [String: PeerInfo]
+    ) -> Set<String>? {
+        guard !peerId.isEmpty,
+              let peer = knownPeers[peerId],
+              peer.relayEnabled else {
+            return nil
+        }
+        let sharedKeys = localKeys.intersection(peer.boundKeys)
+        let allowed = Set(requestedKeys).intersection(sharedKeys)
+        return allowed.isEmpty ? nil : allowed
+    }
+
     private func drainIncomingLines(for sub: IncomingSubscriber) {
         while let newlineIndex = sub.buffer.firstIndex(of: 0x0A) {
             let lineData = sub.buffer.prefix(upTo: newlineIndex)
@@ -1044,31 +1062,44 @@ final class MacLanCoordinator {
                   let type = obj["type"] as? String else { continue }
 
             if type == "sub", let reqKeys = obj["keys"] as? [String] {
+                let peerId = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let localFPs = Set(localKeys.map { $0.fingerprint })
-                let allowed = Set(reqKeys).intersection(localFPs)
-                sub.peerId = (obj["id"] as? String) ?? ""
-                sub.subscribedKeys = allowed
-                if allowed.isEmpty {
+                guard let allowed = Self.validatedIncomingSubscriptionKeys(
+                    peerId: peerId,
+                    requestedKeys: reqKeys,
+                    localKeys: localFPs,
+                    knownPeers: peers
+                ) else {
                     DebugTrace.shared.log(
                         "LAN_NET",
-                        "server_sub_closed peerId=\(sub.peerId.isEmpty ? "unknown" : sub.peerId) reason=no_matching_keys reqKeys=\(reqKeys.count)"
+                        "server_sub_rejected peerId=\(peerId.isEmpty ? "unknown" : peerId) known=\(peers[peerId] != nil) reqKeys=\(reqKeys.count)"
                     )
                     sub.connection.cancel()
                     incomingSubscribers.removeValue(forKey: sub.id)
                     return
                 }
+                // 每个对端仅保留 1 条活跃入站订阅：若同 peerId 存在旧连接（如对端刚重连），主动回收旧槽位防止占满 4 个上限
+                for (existingId, existingSub) in incomingSubscribers where existingId != sub.id && existingSub.peerId == peerId {
+                    DebugTrace.shared.log("LAN_NET", "server_sub_replaced_stale peerId=\(peerId)")
+                    existingSub.connection.cancel()
+                    incomingSubscribers.removeValue(forKey: existingId)
+                }
+                sub.peerId = peerId
+                sub.subscribedKeys = allowed
                 DebugTrace.shared.log(
                     "LAN_NET",
-                    "server_subscribed peerId=\(sub.peerId.isEmpty ? "unknown" : sub.peerId) keysCount=\(allowed.count)"
+                    "server_subscribed peerId=\(sub.peerId) keysCount=\(allowed.count)"
                 )
                 pushCachedRSSI(to: sub)
                 sendPong(to: sub)
-            } else if type == "ping" {
+            } else if type == "ping", !sub.subscribedKeys.isEmpty {
                 pushCachedRSSI(to: sub)
                 sendPong(to: sub)
-            } else if type == "probe", let fp = obj["fp"] as? String, sub.subscribedKeys.contains(fp) {
-                let peerHost = peers[sub.peerId]?.hostName ?? "Mac"
-                onPeerRequestedBLEProbe?(fp, peerHost)
+            } else if type == "probe",
+                      let fp = obj["fp"] as? String,
+                      sub.subscribedKeys.contains(fp),
+                      let peer = peers[sub.peerId] {
+                onPeerRequestedBLEProbe?(fp, peer.hostName)
             }
         }
     }
@@ -1255,6 +1286,15 @@ final class MacLanCoordinator {
                 continue
             }
             guard let fp = obj["fp"] as? String else { continue }
+            guard sub.subscribedKeys.contains(fp) else {
+                DebugTrace.shared.logThrottled(
+                    key: "lan.drop_unsub.\(sub.peerId).\(fp)",
+                    minInterval: 5.0,
+                    category: "LAN_NET",
+                    "client_drop_unsubscribed_fp peer=\(sub.peerHostName) peerId=\(sub.peerId) type=\(type) fp=\(fp)"
+                )
+                continue
+            }
 
             if type == "rssi", let rssi = obj["rssi"] as? Int, (-110...0).contains(rssi) {
                 onRelayedRSSI?(fp, rssi, sub.peerHostName, sub.peerId)

@@ -835,6 +835,15 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
                 DebugTrace.shared.log("BLE", "did_disconnect_intentional id=\(DebugTrace.shortId(id))")
                 return
             }
+            if let startedAt = self.connectingSince[id] {
+                let sinceStart = Date().timeIntervalSince(startedAt)
+                if sinceStart < 0.30 {
+                    DebugTrace.shared.log(
+                        "BLE",
+                        "stale_disconnect_suspect id=\(DebugTrace.shortId(id)) sinceConnectStart=\(String(format: "%.3f", sinceStart))s err=\(errDesc)"
+                    )
+                }
+            }
             self.connectTimeoutTimers[id]?.invalidate()
             self.connectTimeoutTimers.removeValue(forKey: id)
             self.connectingSince.removeValue(forKey: id)

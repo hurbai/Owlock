@@ -545,6 +545,8 @@ final class MacScreenMonitor {
             return false
         }
         let saverLayer = Int(CGWindowLevelForKey(.screenSaverWindow))
+        let mainBounds = CGDisplayBounds(CGMainDisplayID())
+        let mainArea = max(1.0, Double(mainBounds.width * mainBounds.height))
         for w in list {
             let owner = (w[kCGWindowOwnerName as String] as? String ?? "").lowercased()
             let layer = w[kCGWindowLayer as String] as? Int ?? 0
@@ -553,6 +555,13 @@ final class MacScreenMonitor {
                let height = bounds["Height"] as? Double,
                width >= 200, height >= 200 {
                 if owner.contains("screensaver") || (layer >= saverLayer && layer < 2_000_000_000 && owner != "loginwindow") {
+                    let coverage = (width * height) / mainArea
+                    DebugTrace.shared.logThrottled(
+                        key: "screen.saver_hit.\(owner)",
+                        minInterval: 10.0,
+                        category: "SCREEN",
+                        "saver_window_hit owner=\(owner) layer=\(layer) size=\(Int(width))x\(Int(height)) cov=\(String(format: "%.2f", coverage))"
+                    )
                     return true
                 }
             }

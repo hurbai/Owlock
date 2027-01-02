@@ -40,7 +40,6 @@ enum OwlockDefaults {
         static let singleDeviceAliases = "owlock_single_device_aliases"
 
         // 安全、钥匙串与多机协作
-        static let sudoUnlockEnabled = "owlock_sudo_enabled"
         static let lanConflictDetectionEnabled = "owlock_lan_conflict_enabled"
         static let lanSignalRelayEnabled = "owlock_lan_relay_enabled"
         static let lanInstanceId = "owlock_lan_instance_id"
@@ -90,7 +89,6 @@ enum OwlockDefaults {
     // MARK: - 设置 · 安全与多机协作
 
     static let strictManualLock: Bool = false
-    static let sudoUnlockEnabled: Bool = false
     static let lanConflictDetectionEnabled: Bool = false
     static let lanSignalRelayEnabled: Bool = false
 

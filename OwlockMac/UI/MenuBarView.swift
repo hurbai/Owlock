@@ -344,10 +344,10 @@ struct MenuBarView: View {
                 }
                 .buttonStyle(.plain)
                 .help(lang.f(
-                    "main.unlocks_1st_round_sudo_local",
+                    "main.unlocks_1st_round_local",
                     String(controller.unlockStats.totalUnlocks),
                     String(controller.unlockStats.firstRoundHitRate),
-                    String(controller.unlockStats.sudoUnlocks)
+                    String(controller.unlockStats.autoLocks)
                 ))
             }
 

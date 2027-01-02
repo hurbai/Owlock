@@ -34,12 +34,14 @@ if [[ -e "$SUDO_SOCK" || -S "$SUDO_SOCK" ]]; then
   echo "✅ 已移除临时 sudo Socket ($SUDO_SOCK)"
 fi
 
-# 3. 卸载终端 sudo PAM 模块（若已安装）
+# 3. 清理历史遗留的终端 sudo PAM 模块（若旧版曾安装）
 if [[ -f /usr/local/lib/pam/pam_owlock.so ]] || grep -q "pam_owlock.so" /etc/pam.d/sudo_local 2>/dev/null; then
-  echo "检测到终端 sudo PAM 模块，需要管理员权限卸载："
-  sudo "$SCRIPT_DIR/uninstall_sudo_pam.sh"
+  echo "检测到旧版终端 sudo PAM 模块，需要管理员权限移除："
+  sudo sed -i '' '/pam_owlock\.so/d' /etc/pam.d/sudo_local 2>/dev/null || true
+  sudo rm -f /usr/local/lib/pam/pam_owlock.so
+  echo "✅ 已移除旧版终端 sudo PAM 模块"
 else
-  echo "ℹ️  未检测到终端 sudo PAM 模块"
+  echo "ℹ️  未检测到旧版终端 sudo PAM 模块"
 fi
 
 echo "🎉 Owlock 后台配置与缓存已清理完毕。"

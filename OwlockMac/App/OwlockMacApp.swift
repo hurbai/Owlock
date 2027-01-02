@@ -64,7 +64,7 @@ final class OwlockAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         guard !Self.isRunningUnderXCTest else { return }
-        // 单实例保护：若已有旧版/重复 Owlock 进程在运行，先结束旧进程并等待其退出，避免互相抢占蓝牙与 sudo 套接字
+        // 单实例保护：若已有旧版/重复 Owlock 进程在运行，先结束旧进程并等待其退出，避免互相抢占蓝牙
         if let bundleId = Bundle.main.bundleIdentifier {
             let myPID = ProcessInfo.processInfo.processIdentifier
             let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)

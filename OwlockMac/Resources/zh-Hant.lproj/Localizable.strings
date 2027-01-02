@@ -40,6 +40,7 @@
 "log.lock.deferred_audio" = "偵測到正在播放音訊，暫緩自動鎖屏";
 "log.lock.deferred_display" = "偵測到應用程式正在阻止息屏（看劇/會議/簡報），暫緩自動鎖屏";
 "log.lock.link_lost" = "藍牙鏈路逾時中斷且鍵鼠已閒置，已自動鎖屏";
+"log.lock.verify_retry" = "偵測到自動鎖屏未生效，已重試鎖屏";
 "log.lock.weak_signal" = "訊號低於閾值 (%1$@ < %2$@ dBm) 且鍵鼠閒置，已自動鎖屏";
 "log.password.deleted" = "已從鑰匙圈刪除儲存的開機密碼";
 "log.pause.ended_on_lock" = "偵測到鎖屏，自動結束「直到下次鎖屏」暫停狀態";
@@ -53,9 +54,6 @@
 "log.shortcut.test" = "手動測試捷徑：%1$@";
 "log.stats.reset" = "已重設本機解鎖統計";
 "log.strict_manual_lock.blocked" = "嚴格手動鎖屏模式生效中：需手輸密碼解鎖後恢復自動解鎖";
-"log.sudo.authorized" = "已授權終端機 sudo（%1$@，%2$@ dBm）";
-"log.sudo.denied_far" = "sudo 拒絕：%1$@ 距離偏遠 (%2$@ dBm < %3$@ dBm)";
-"log.sudo.denied_missing" = "sudo 拒絕：所有已綁定鑰匙均未在附近或訊號過期";
 "log.unlock.approach_start" = "走近達標 (%1$@%2$@ dBm)，正在自動亮屏解鎖...";
 "log.unlock.failed" = "未解開鎖屏，請檢查密碼或權限";
 "log.unlock.input_start" = "距離達標 (%1$@%2$@ dBm)，正在極速解鎖...";
@@ -89,7 +87,7 @@
 "logs.quit_owlock" = "結束 Owlock";
 "logs.refresh" = "重新整理日誌";
 "logs.reset_stats_stored_locally_only" = "歸零統計（全部資料僅存於本機）";
-"logs.unlocks_1st_sudo" = "已解鎖 %1$@ 次 · 首輪命中 %2$@% · sudo %3$@ 次";
+"logs.unlocks_1st_locks" = "已解鎖 %1$@ 次 · 首輪命中 %2$@% · 鎖屏 %3$@ 次";
 
 /* MARK: - main */
 "main.10s" = "10 秒";
@@ -162,7 +160,7 @@
 "main.unlock_on_approach_hands_free" = "靠近自動解鎖（無需觸碰滑鼠或鍵盤）";
 "main.unlock_on_key_mouse_when" = "觸碰鍵/鼠解鎖（裝置在附近時）";
 "main.unlock_threshold" = "解鎖距離閾值";
-"main.unlocks_1st_round_sudo_local" = "已自動解鎖 %1$@ 次 · 首輪命中 %2$@% · sudo %3$@ 次（全部資料僅存於本機）";
+"main.unlocks_1st_round_local" = "已自動解鎖 %1$@ 次 · 首輪命中 %2$@% · 自動鎖屏 %3$@ 次（全部資料僅存於本機）";
 "main.until_next_lock" = "直到下次鎖屏";
 "main.until_resumed" = "直到手動恢復";
 "main.update" = "去更新";
@@ -186,7 +184,6 @@
 "settings.check" = "檢查更新";
 "settings.checking_github_releases" = "正在檢查 GitHub 最新版本…";
 "settings.checks_at_most_once_per" = "開啟後每天最多靜默檢查一次；關閉後僅手動點擊時聯網";
-"settings.copy" = "複製指令";
 "settings.current_mac_login_password" = "輸入目前 Mac 登入密碼";
 "settings.debug_trace_disabled" = "已關閉詳細除錯日誌";
 "settings.debug_trace_enabled" = "已開啟詳細除錯日誌 (mac_debug.log)";
@@ -217,10 +214,7 @@
 "settings.on_unlock_return" = "解鎖回來時";
 "settings.open_accessibility_settings" = "開啟輔助使用設定";
 "settings.open_releases" = "開啟 Releases 頁面";
-"settings.pam_install_command_copied" = "已複製 PAM 安裝指令，貼上到終端機執行即可";
 "settings.password" = "開機密碼";
-"settings.passwordless_sudo" = "終端機 sudo 免密";
-"settings.sudo_requires_master_switch" = "總開關「自動解鎖 Mac」已關閉，終端機 sudo 免密已暫停生效";
 "settings.pause_media_on_leave" = "離開時暫停媒體播放";
 "settings.quiet_hours_no_approach_wake" = "夜間免亮屏時段";
 "settings.re_enter_password" = "重新錄入解鎖密碼";
@@ -229,7 +223,6 @@
 "settings.remove_login_password_from_keychain" = "確認從本機鑰匙圈中刪除開機密碼？刪除後將無法自動解鎖 Mac。";
 "settings.remove_saved_password" = "刪除已儲存的密碼";
 "settings.retry" = "重試";
-"settings.run_pam_install_script_once" = "需執行一次 PAM 安裝腳本";
 "settings.same_desk_signal_sharing" = "同區域網路訊號共享";
 "settings.save" = "儲存";
 "settings.saved" = "已儲存";
@@ -251,7 +244,6 @@
 
 /* MARK: - status */
 "status.added_key_total" = "已新增備用鑰匙：%1$@（共 %2$@ 台）";
-"status.authorized_sudo_dbm" = "已授權終端機 sudo（%1$@ dBm）";
 "status.auto_lock_unlock_paused" = "手動恢復前將暫停自動鎖屏與解鎖";
 "status.auto_lock_unlock_paused_2" = "已暫停自動鎖屏與解鎖";
 "status.auto_lock_unlock_resumed" = "已恢復自動鎖屏與解鎖";
@@ -260,8 +252,6 @@
 "status.calibrated_unlock_lock_dbm" = "校準完成：解鎖 %1$@ / 鎖屏 %2$@ dBm";
 "status.calibration_cancelled" = "已取消距離校準";
 "status.desk_recorded_dbm_click_start" = "已記錄桌邊訊號 (%1$@ dBm)，點開始後走遠";
-"status.device_not_nearby_sudo_fell" = "裝置未在附近，sudo 已退回密碼";
-"status.device_too_far_dbm_sudo" = "裝置距離偏遠 (%1$@ dBm)，未授權 sudo";
 "status.devices_left_screen_locked" = "裝置已離開，已自動鎖屏";
 "status.failed_to_update_launch_at" = "開機自啟設定失敗：請在系統設定中檢查登入項目";
 "status.launch_at_login_disabled" = "已關閉開機自動啟動";

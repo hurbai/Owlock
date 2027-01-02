@@ -168,10 +168,6 @@ final class MacAppController: ObservableObject {
     @Published var availableShortcuts: [String] = []
     @Published var unlockStats: UnlockStats = UnlockStats.load()
     @Published var launchAtLogin: Bool = false
-    @Published var sudoUnlockEnabled: Bool {
-        didSet { UserDefaults.standard.set(sudoUnlockEnabled, forKey: OwlockDefaults.Key.sudoUnlockEnabled) }
-    }
-    @Published var isSudoPamInstalled: Bool = false
     @Published var lanConflictDetectionEnabled: Bool {
         didSet {
             UserDefaults.standard.set(lanConflictDetectionEnabled, forKey: OwlockDefaults.Key.lanConflictDetectionEnabled)
@@ -290,7 +286,6 @@ final class MacAppController: ObservableObject {
 
     let updater = MacUpdateManager()
     let screenMonitor = MacScreenMonitor()
-    let sudoServer = SudoAuthServer()
     let singleScanner = SingleModeBLEScanner()
     let lanCoordinator = MacLanCoordinator()
     let eventLogStore = EventLogStore()
@@ -321,10 +316,6 @@ final class MacAppController: ObservableObject {
         var lastSeenAt: Date?
         /// 最近一次收到「本机真实蓝牙」信号的时间（保证本地 BLE 始终优先于局域网协作中继信号）
         var localLastSeenAt: Date?
-        /// 最近一次「本机真实蓝牙」的有效信号强度（绝不被局域网中继包覆盖）
-        var localEffectiveRSSI: Int?
-        /// 最近一次「本机真实蓝牙」的平滑滤波信号强度（绝不被局域网中继包覆盖，供 sudo 等高权限鉴权防单包尖峰）
-        var localFilteredRSSI: Int?
         var lastTrendProbeAt: Date = .distantPast
         var lastRecoveryAttemptAt: Date = .distantPast
         /// 主动连接因「链路超时」断开的时刻；之后一旦收到足够强的信号即清除
@@ -401,7 +392,6 @@ final class MacAppController: ObservableObject {
         self.quietEndHour = OwlockDefaults.int(k.quietEndHour, default: OwlockDefaults.quietEndHour, in: defaults)
         self.leaveShortcutName = OwlockDefaults.string(k.leaveShortcut, default: OwlockDefaults.leaveShortcutName, in: defaults)
         self.returnShortcutName = OwlockDefaults.string(k.returnShortcut, default: OwlockDefaults.returnShortcutName, in: defaults)
-        self.sudoUnlockEnabled = OwlockDefaults.bool(k.sudoUnlockEnabled, default: OwlockDefaults.sudoUnlockEnabled, in: defaults)
         self.lanConflictDetectionEnabled = OwlockDefaults.bool(k.lanConflictDetectionEnabled, default: OwlockDefaults.lanConflictDetectionEnabled, in: defaults)
         self.lanSignalRelayEnabled = OwlockDefaults.bool(k.lanSignalRelayEnabled, default: OwlockDefaults.lanSignalRelayEnabled, in: defaults)
 
@@ -426,17 +416,6 @@ final class MacAppController: ObservableObject {
 
         bindProximityCallbacks()
         bindLanCoordinatorCallbacks()
-
-        sudoServer.onAuthRequest = { [weak self] completion in
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    completion(false)
-                    return
-                }
-                self.handleSudoAuthRequest(completion: completion)
-            }
-        }
-        sudoServer.start()
 
         startSingleModeMonitoring()
         updateSingleRssiPollInterval()
@@ -471,7 +450,6 @@ final class MacAppController: ObservableObject {
         calibrationTimer = nil
         singleWatchdogTimer?.invalidate()
         singleWatchdogTimer = nil
-        sudoServer.stop()
         lanCoordinator.stop()
         singleScanner.stop()
         if systemSleepAssertionID != 0 {
@@ -488,7 +466,6 @@ final class MacAppController: ObservableObject {
         if systemSleepAssertionID != 0 {
             IOPMAssertionRelease(systemSleepAssertionID)
         }
-        sudoServer.stop()
         let updater = self.updater
         let lanCoordinator = self.lanCoordinator
         let singleScanner = self.singleScanner
@@ -554,7 +531,6 @@ final class MacAppController: ObservableObject {
             language: appLanguage
         )
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
-        isSudoPamInstalled = Self.checkSudoPamInstalled()
     }
 
     /// 菜单栏弹窗打开期间，同步最新信号与曲线并按 1.5 秒拉取 RSSI；关闭弹窗后停止 UI 刷新并降频后台测距
@@ -762,8 +738,6 @@ final class MacAppController: ObservableObject {
         state.rawRSSI = resolvedDevice.rssi
         state.lastSeenAt = Date()
         state.localLastSeenAt = state.lastSeenAt
-        state.localEffectiveRSSI = max(resolvedDevice.rssi, filtered)
-        state.localFilteredRSSI = filtered
         singleKeyStates[resolvedDevice.id] = state
 
         let now = Date()

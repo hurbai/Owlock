@@ -199,36 +199,6 @@ extension MacAppController {
         return best
     }
 
-    /// 仅返回「本机真实蓝牙」测得的新鲜有效信号，绝不接受局域网中继数据
-    func bestFreshLocalEffectiveSingleKey(now: Date = Date(), maxAge: TimeInterval = 10.0) -> (device: SingleModeDevice, rssi: Int)? {
-        var best: (device: SingleModeDevice, rssi: Int)? = nil
-        for dev in singleModeDevices {
-            guard let state = singleKeyStates[dev.id],
-                  let seen = state.localLastSeenAt,
-                  now.timeIntervalSince(seen) <= maxAge,
-                  let eff = state.localEffectiveRSSI else { continue }
-            if best == nil || eff > best!.rssi {
-                best = (dev, eff)
-            }
-        }
-        return best
-    }
-
-    /// 仅返回「本机真实蓝牙」的平滑滤波信号，绝不接受局域网中继数据且防单包尖峰（供 sudo 等高权限鉴权专用）
-    func bestFreshLocalFilteredSingleKey(now: Date = Date(), maxAge: TimeInterval = 8.0) -> (device: SingleModeDevice, rssi: Int)? {
-        var best: (device: SingleModeDevice, rssi: Int)? = nil
-        for dev in singleModeDevices {
-            guard let state = singleKeyStates[dev.id],
-                  let seen = state.localLastSeenAt,
-                  now.timeIntervalSince(seen) <= maxAge,
-                  let filtered = state.localFilteredRSSI else { continue }
-            if best == nil || filtered > best!.rssi {
-                best = (dev, filtered)
-            }
-        }
-        return best
-    }
-
     func startSingleModeMonitoring() {
         singleKeyStates.removeAll()
         isAddingSingleDevice = false
@@ -342,8 +312,6 @@ extension MacAppController {
                     if needsDepartureReset {
                         state.smoother.reset()
                         state.filteredRSSI = nil
-                        state.localEffectiveRSSI = nil
-                        state.localFilteredRSSI = nil
                         state.hasConfirmedDeepDeparture = true
                         state.deepDepartureSince = nil
                         state.farWeakWhileLockedSince = nil
@@ -547,8 +515,6 @@ extension MacAppController {
 
         if !isLanRelay {
             state.localLastSeenAt = now
-            state.localEffectiveRSSI = max(rawRSSI, filteredRSSI)
-            state.localFilteredRSSI = filteredRSSI
             state.lastYieldedPassiveHitAt = nil
             state.lockedLanProbeWindowStart = nil
             if activeLanRelayPeerName != nil {
@@ -724,7 +690,12 @@ extension MacAppController {
         var state = singleKeyStates[device.id] ?? SingleKeySignalState()
         let now = Date()
 
-        // 深度离开判定去毛刺：需平滑信号持续跌破深度离开线满 3 秒，才确认人已真正远离（防单包毛刺提前解除滞回保护）
+        // 深度离开判定去毛刺：需平滑信号持续跌破深度离开线满 3 秒，才确认人已真正远离（防单包毛刺提前解除滞回保护）。
+        // 设计说明（有意行为，勿随意重排）：
+        // - 当钥匙尚未武装（!state.isApproachArmed）时，允许 LAN 中继包推进离桌武装与深度离开判定并写回 singleKeyStates，
+        //   使同桌从机在未持主蓝牙时也能同步进入待走近武装态；
+        // - 一旦钥匙已武装，后续进入下方 `guard !isLanRelay` 早退分支：若本机已有新鲜本地 BLE 信号（hasFreshLocal == true），
+        //   刻意不写回 state（丢弃 LAN 包对本机 deepDeparture/hits 的修改），避免对端弱信号污染本机真实近场判定。
         if Double(filteredRSSI) <= policy.deepDepartureThreshold {
             if let since = state.deepDepartureSince {
                 if !state.hasConfirmedDeepDeparture && now.timeIntervalSince(since) >= 3.0 {
@@ -861,7 +832,7 @@ extension MacAppController {
         }
     }
 
-    // MARK: - Unlock & Sudo Dispatch
+    // MARK: - Unlock Dispatch
 
     private func performSingleModeUnlock(rssi: Int, deviceName: String? = nil, isApproachWake: Bool) {
         let fromScreenSaver = (pendingWakeReason == "screensaver_input"
@@ -928,6 +899,12 @@ extension MacAppController {
     func handleWakeAttempt(reason: String) {
         guard isInputUnlockActive, !screenMonitor.isManualLockStrictlyBlocked else { return }
         let freshBest = bestFreshEffectiveSingleKey(maxAge: 6.0)
+        if (reason == "screen_wake" || reason == "system_wake") && isInActiveQuietHours {
+            DebugTrace.shared.log(
+                "WAKE",
+                "quiet_hours_passive_wake reason=\(reason) idle=\(String(format: "%.1f", screenMonitor.currentHardwareIdleSeconds))s freshBest=\(freshBest.map { String($0.rssi) } ?? "nil")"
+            )
+        }
         DebugTrace.shared.log(
             "WAKE",
             "attempt reason=\(reason) freshBest=\(freshBest.map { String($0.rssi) } ?? "nil") thresh=\(Int(rssiThreshold)) yielded=\(lanYieldedUntil.count)"
@@ -1043,8 +1020,38 @@ extension MacAppController {
             MacShortcutsRunner.runShortcut(named: leaveName)
             logEvent(key: "log.shortcut.leave", category: .info, args: [leaveName])
         }
+        let action = leaveAction
         screenMonitor.markAutoLeaveLock()
-        MacUnlocker.performLeaveAction(leaveAction)
+        MacUnlocker.performLeaveAction(action)
+
+        // 离开锁屏结果复核（仅非屏保动作）：私有锁屏 API 偶发静默失败时，2 秒后若屏幕仍未锁定、
+        // 键鼠依然空闲且全部钥匙均未回到安全范围内，则最多补锁 1 次并记录告警，避免整夜未锁
+        if action != .startScreenSaver {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self else { return }
+                guard !MacScreenMonitor.queryCurrentLockState(),
+                      !self.screenMonitor.isScreenLocked,
+                      self.isAutoLockActive else { return }
+                let idleNow = self.screenMonitor.currentHardwareIdleSeconds
+                guard idleNow >= self.proximityPolicy.requiredIdleSecondsForAutoLock else { return }
+                let now = Date()
+                let anyKeyBackInRange = self.singleModeDevices.contains { dev in
+                    guard let state = self.singleKeyStates[dev.id],
+                          let lastSeen = state.lastSeenAt,
+                          now.timeIntervalSince(lastSeen) <= 8.0,
+                          let f = state.filteredRSSI else { return false }
+                    return Double(f) >= self.lockRssiThreshold
+                }
+                guard !anyKeyBackInRange else { return }
+                DebugTrace.shared.log(
+                    "AUTOLOCK",
+                    "verify_retry action=\(action.rawValue) idle=\(String(format: "%.1f", idleNow))s"
+                )
+                self.logEvent(key: "log.lock.verify_retry", category: .warn)
+                self.screenMonitor.markAutoLeaveLock()
+                MacUnlocker.performLeaveAction(action)
+            }
+        }
     }
 
     private func evaluateAutoLock(rssi: Int) {

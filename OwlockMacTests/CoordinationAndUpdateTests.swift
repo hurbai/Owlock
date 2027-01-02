@@ -98,6 +98,63 @@ final class MacLanCoordinatorTests: XCTestCase {
         XCTAssertNotEqual(a, cNewPort, "PeerInfo equality must detect endpoint port changes so clients reconnect")
     }
 
+    func testValidatedIncomingSubscriptionKeysEnforcesBonjourPeerAndSharedBounds() {
+        let ep = NWEndpoint.hostPort(host: .ipv4(.loopback), port: 12345)
+        let relayPeer = MacLanCoordinator.PeerInfo(
+            id: "peerA",
+            hostName: "MacBook",
+            boundKeys: ["fp_shared", "fp_peer_only"],
+            connectedKeys: [],
+            relayEnabled: true,
+            protocolVersion: 2,
+            endpoint: ep
+        )
+        let noRelayPeer = MacLanCoordinator.PeerInfo(
+            id: "peerB",
+            hostName: "OtherMac",
+            boundKeys: ["fp_shared"],
+            connectedKeys: [],
+            relayEnabled: false,
+            protocolVersion: 2,
+            endpoint: ep
+        )
+        let knownPeers = ["peerA": relayPeer, "peerB": noRelayPeer]
+        let localKeys: Set<String> = ["fp_shared", "fp_local_only"]
+
+        // Unknown peer not seen via Bonjour must be rejected
+        XCTAssertNil(MacLanCoordinator.validatedIncomingSubscriptionKeys(
+            peerId: "stranger",
+            requestedKeys: ["fp_shared"],
+            localKeys: localKeys,
+            knownPeers: knownPeers
+        ))
+
+        // Peer with relayEnabled == false must be rejected
+        XCTAssertNil(MacLanCoordinator.validatedIncomingSubscriptionKeys(
+            peerId: "peerB",
+            requestedKeys: ["fp_shared"],
+            localKeys: localKeys,
+            knownPeers: knownPeers
+        ))
+
+        // Known peer requesting keys outside local ∩ peer.boundKeys gets clamped strictly to shared overlap
+        let allowed = MacLanCoordinator.validatedIncomingSubscriptionKeys(
+            peerId: "peerA",
+            requestedKeys: ["fp_shared", "fp_local_only", "fp_peer_only", "fp_fake"],
+            localKeys: localKeys,
+            knownPeers: knownPeers
+        )
+        XCTAssertEqual(allowed, ["fp_shared"])
+
+        // Known peer requesting only unshared keys must be rejected
+        XCTAssertNil(MacLanCoordinator.validatedIncomingSubscriptionKeys(
+            peerId: "peerA",
+            requestedKeys: ["fp_local_only", "fp_fake"],
+            localKeys: localKeys,
+            knownPeers: knownPeers
+        ))
+    }
+
     func testLanProbePolicyBlocksCrosstalkWhenPeerCloseEnough() {
         let now = Date()
         XCTAssertEqual(MacLanCoordinator.LanProbePolicy.peerCloseEnoughRSSI, -48)

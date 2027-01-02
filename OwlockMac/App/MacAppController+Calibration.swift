@@ -174,37 +174,7 @@ extension MacAppController {
         }.value
     }
 
-    // MARK: - Launch at Login & Sudo PAM Helper
-
-    func handleSudoAuthRequest(completion: @escaping (Bool) -> Void) {
-        guard isEnabled,
-              sudoUnlockEnabled,
-              !isPaused,
-              !singleModeDevices.isEmpty,
-              !screenMonitor.isScreenLocked,
-              !MacScreenMonitor.queryCurrentLockState() else {
-            completion(false)
-            return
-        }
-
-        // sudo 为 root 提权操作：严格仅认「屏幕已解锁 + 本机真实 BLE 平滑滤波信号」（绝不接受局域网中继或单包尖峰）
-        if let best = bestFreshLocalFilteredSingleKey(maxAge: 8.0) {
-            if Double(best.rssi) >= rssiThreshold {
-                recordSudoUnlockStat()
-                logEvent(key: "log.sudo.authorized", category: .sudo, args: [best.device.name, String(best.rssi)])
-                setEventText(key: "status.authorized_sudo_dbm", [String(best.rssi)])
-                completion(true)
-            } else {
-                logEvent(key: "log.sudo.denied_far", category: .warn, args: [best.device.name, String(best.rssi), String(Int(rssiThreshold))])
-                setEventText(key: "status.device_too_far_dbm_sudo", [String(best.rssi)])
-                completion(false)
-            }
-        } else {
-            logEvent(key: "log.sudo.denied_missing", category: .warn)
-            setEventText(key: "status.device_not_nearby_sudo_fell")
-            completion(false)
-        }
-    }
+    // MARK: - Launch at Login
 
     func setLaunchAtLogin(_ enabled: Bool) {
         do {
@@ -223,50 +193,6 @@ extension MacAppController {
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
             setEventText(key: "status.failed_to_update_launch_at")
         }
-    }
-
-    nonisolated static func resolveScriptPath(named scriptName: String) -> String? {
-        let fm = FileManager.default
-
-        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("scripts/\(scriptName)").path,
-           fm.fileExists(atPath: bundled) {
-            return bundled
-        }
-
-        var bundleDir = Bundle.main.bundleURL.deletingLastPathComponent()
-        for _ in 0..<8 {
-            let candidate = bundleDir.appendingPathComponent("scripts/\(scriptName)").path
-            if fm.fileExists(atPath: candidate) {
-                return candidate
-            }
-            let parent = bundleDir.deletingLastPathComponent()
-            if parent.path == bundleDir.path { break }
-            bundleDir = parent
-        }
-
-        let cwdCandidate = URL(fileURLWithPath: fm.currentDirectoryPath)
-            .appendingPathComponent("scripts/\(scriptName)").path
-        if fm.fileExists(atPath: cwdCandidate) {
-            return cwdCandidate
-        }
-
-        return nil
-    }
-
-    var installSudoPamCommand: String {
-        if let path = Self.resolveScriptPath(named: "install_sudo_pam.sh") {
-            return "sudo zsh \"\(path)\""
-        }
-        return "sudo zsh ./scripts/install_sudo_pam.sh"
-    }
-
-    static func checkSudoPamInstalled() -> Bool {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: "/usr/local/lib/pam/pam_owlock.so"),
-              let pamContent = try? String(contentsOfFile: "/etc/pam.d/sudo_local", encoding: .utf8) else {
-            return false
-        }
-        return pamContent.contains("pam_owlock.so")
     }
 
     // MARK: - Shortcuts Automation & Local Unlock Stats
@@ -299,11 +225,6 @@ extension MacAppController {
         if firstRound {
             unlockStats.firstRoundUnlocks += 1
         }
-        unlockStats.save()
-    }
-
-    func recordSudoUnlockStat() {
-        unlockStats.sudoUnlocks += 1
         unlockStats.save()
     }
 

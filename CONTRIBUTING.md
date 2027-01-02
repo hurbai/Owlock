@@ -1,17 +1,17 @@
 # 贡献指南 / Contributing to Owlock
 
-感谢你对 **Owlock** 的关注与贡献！本文档介绍本地编译、签名配置、PAM 模块构建、代码结构与 Pull Request 规范。
+感谢你对 **Owlock** 的关注与贡献！本文档介绍本地编译、签名配置、代码结构与 Pull Request 规范。
 
 ---
 
 ## 环境要求（Prerequisites）
 
 - **操作系统**：macOS 14.0（Sonoma）或更高版本
-- **开发工具**：Xcode 15+（推荐 Xcode 16+）及 Xcode Command Line Tools（用于 Swift 构建与 `clang` 编译 PAM 模块）
+- **开发工具**：Xcode 15+（推荐 Xcode 16+）及 Xcode Command Line Tools
 - **可选工具**：[XcodeGen](https://github.com/yonaskolb/XcodeGen)（仅在你修改了 `project.yml` 需要重新生成 `Owlock.xcodeproj` 时使用）
 
 ```bash
-# 如尚未安装命令行工具（编译 PAM 模块需要 clang）
+# 如尚未安装命令行工具
 xcode-select --install
 
 # 可选：安装 XcodeGen
@@ -59,28 +59,6 @@ xcodebuild -project Owlock.xcodeproj \
 
 ---
 
-## 终端 `sudo` PAM 模块编译与调试
-
-出于安全与跨平台透明性考虑，仓库**不提交**预编译的 `pam_owlock.so` 二进制文件，仅保留 C 源码 [`OwlockPAM/pam_owlock.c`](OwlockPAM/pam_owlock.c)。
-
-执行安装脚本时会自动检查 `clang`，并在临时目录中将 `pam_owlock.c` 现场编译为通用双架构（`arm64` + `x86_64`）共享库，随后安装至 `/usr/local/lib/pam/pam_owlock.so` 并配置 `/etc/pam.d/sudo_local`：
-
-```bash
-sudo ./scripts/install_sudo_pam.sh
-```
-
-验证与卸载：
-
-```bash
-# 清除 sudo 缓存并测试近场免密授权
-sudo -k && sudo echo Owlock_OK
-
-# 卸载 PAM 模块与 sudo_local 配置
-sudo ./scripts/uninstall_sudo_pam.sh
-```
-
----
-
 ## 项目结构
 
 ```text
@@ -100,7 +78,7 @@ Owlock/
 │   │   ├── MacAppController.swift     # 多钥匙核心状态机与系统协作调度
 │   │   ├── MacAppController+Proximity.swift   # 走近解锁、离开锁屏与防循环判定
 │   │   ├── MacAppController+LanRelay.swift    # 局域网冲突检测、信号共享与 BLE 让渡仲裁
-│   │   ├── MacAppController+Calibration.swift # 距离校准、sudo PAM 辅助与解锁统计
+│   │   ├── MacAppController+Calibration.swift # 距离校准、快捷指令与解锁统计
 │   │   └── MacL10n.swift              # 三语 .lproj 加载器与外观主题配置
 │   ├── Core/                          # 纯业务逻辑、默认值与持久化模型层
 │   │   ├── OwlockDefaults.swift       # 全应用偏好存储键与出厂默认值单一真相来源
@@ -120,7 +98,6 @@ Owlock/
 │   │   ├── AppBundleInstaller.swift   # .zip/.dmg 解压、首次转正引导与原子替换重启
 │   │   ├── SubprocessRunner.swift     # 并发双管道无死锁子进程执行封装
 │   │   ├── KeychainHelper.swift       # macOS 严格 ACL 钥匙串读写封装
-│   │   ├── SudoAuthServer.swift       # 本地 0600 权限 Unix Socket 鉴权服务
 │   │   ├── MacSystemGuard.swift       # 防息屏断言、音频检测、媒体暂停与快捷指令执行
 │   │   └── MacPermissionNotifier.swift # 辅助功能与蓝牙权限失效主动系统通知
 │   └── UI/                            # 316pt SwiftUI 面板视图层
@@ -137,9 +114,7 @@ Owlock/
 │   ├── DeviceClassifierTests.swift    # Apple Silicon 型号、三语设备筛选与图标映射测试
 │   ├── CoordinationAndUpdateTests.swift # LAN 蓝牙仲裁、设备指纹、SemVer 与 SHA-256 解析测试
 │   └── LocalizationLogAndSubprocessTests.swift # 模板渲染、JSONL 日志与双管道子进程测试
-├── OwlockPAM/
-│   └── pam_owlock.c                   # macOS 终端 sudo 原生 PAM 模块源码
-├── scripts/                           # 一键安装、发布打包、PAM 编译安装/卸载与清理脚本
+├── scripts/                           # 一键安装、发布打包与清理卸载脚本
 └── assets/                            # 应用矢量 Logo、DMG 背景与圆角卷标图标资源
 ```
 
