@@ -229,7 +229,7 @@
 "settings.retry" = "重试";
 "settings.same_desk_signal_sharing" = "同局域网信号共享";
 "settings.lan_generic_or_duplicate_name_hint" = "设备「%1$@」使用了通用名或与本机其他钥匙重名，暂不参与局域网共享；重命名后即可启用";
-"settings.lan_paired_macs_title" = "已配对的同桌 Mac（加密认证）";
+"settings.lan_paired_macs_title" = "已配对的同局域网 Mac（加密认证）";
 "settings.lan_no_paired_macs" = "尚未配对任何 Mac，首次通过 6 位配对码确认后即可永久自动安全共享";
 "settings.lan_unpair" = "移除";
 "settings.lan_show_pair_code" = "显示配对码";

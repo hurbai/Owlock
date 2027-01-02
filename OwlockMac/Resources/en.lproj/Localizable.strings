@@ -229,7 +229,7 @@
 "settings.retry" = "Retry";
 "settings.same_desk_signal_sharing" = "LAN Signal Sharing";
 "settings.lan_generic_or_duplicate_name_hint" = "\"%1$@\" uses a generic or duplicate local name and is excluded from LAN sharing; rename it to enable";
-"settings.lan_paired_macs_title" = "Paired Desk Macs (HMAC Authenticated)";
+"settings.lan_paired_macs_title" = "Paired LAN Macs (HMAC Authenticated)";
 "settings.lan_no_paired_macs" = "No paired Macs yet. Pair once with a 6-digit code for automatic encrypted authentication";
 "settings.lan_unpair" = "Remove";
 "settings.lan_show_pair_code" = "Show Pair Code";
