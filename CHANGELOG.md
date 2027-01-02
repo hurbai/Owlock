@@ -4,6 +4,19 @@
 
 ---
 
+## [v1.0.34] - 2027-01-02
+
+### 修复（消除双机远场每 10 秒 `probe ↔ yield` 断连循环与耗电）
+- **修复 `linkLostAt` 消费后未清零导致的每 2 秒无限重置循环**：锁屏 Watchdog 在消费一次 `keyLinkLost` 完成平滑器/探距复位后立即清空 `linkLostAt`，且已武装状态下收到新本地信号同步清理过期 `linkLostAt`，彻底消除每 2 秒清空 `smoother` 与 `probe` 冷却所引发的跨机 10 秒循环断连。
+- **停止锁屏远场（`-90 ~ -105 dBm`）反复让渡与噪声区重探**：
+  - `active_weak_handover_yield` 现限定仅在**亮屏桌面态**生效，锁屏远场不再每 15 秒循环断连重连；
+  - `LanProbePolicy` 新增远场噪声底保护线（`peerFarFieldQuietRSSI = -84 dBm`），对端处于跨房间极远底噪时首次探距后不再因 `±6 dB` 噪声抖动反复重探，待信号回升 `> -84 dBm` 时再立即唤醒探距；
+  - `probe_rx` 现要求持主端确实处于 `.connected` 态才松手，未建连时不再无谓自断。
+- **修复残留 `farWeakWhileLockedSince` 误触发与 `didDiscover` 覆盖退避定时**：锁屏远弱放手要求已 `.connected` 并在静默/复位时清空计时；`didDiscover` 收到弱信号（`< -78 dBm`）时遵守已有 `reconnectTimers` 不抢连覆盖。
+- **单元测试扩展**：补充远场噪声底抑制、`isHoldingActiveBLE` 校验及锁屏弱让贤拦截单测（48 项单元测试全部通过）。
+
+---
+
 ## [v1.0.33] - 2027-01-02
 
 ### 改进

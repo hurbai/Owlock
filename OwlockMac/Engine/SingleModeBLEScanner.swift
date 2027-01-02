@@ -926,7 +926,7 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
                     self.consecutiveConnectTimeouts.removeValue(forKey: id)
                     self.reconnectTimers[id]?.invalidate()
                     self.reconnectTimers.removeValue(forKey: id)
-                } else if inBackoff && self.reconnectTimers[id] != nil {
+                } else if self.reconnectTimers[id] != nil {
                     return
                 }
                 // 若尚未建立主动连接，趁此刻重新尝试建连以获得持续 readRSSI

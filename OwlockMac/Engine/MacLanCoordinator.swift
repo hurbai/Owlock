@@ -66,6 +66,8 @@ final class MacLanCoordinator {
     enum LanProbePolicy {
         /// 对端信号 >= -48 dBm 视为“贴脸”（人正紧贴对端键盘 < ~0.35m），锁屏本机安静让渡不打扰
         static let peerCloseEnoughRSSI: Int = -48
+        /// 对端信号 <= -84 dBm 视为极远噪声底（人明显在客厅/跨房间远处，底噪随手抖 ±6 dB），首次探距后不再因底噪抖动反复重探
+        static let peerFarFieldQuietRSSI: Int = -84
         /// 锁屏探距窗口内先尝试本地 BLE 的时长（秒），超时无本地信号才发 `probe` 请对端松手
         static let probeLocalWaitSeconds: TimeInterval = 2.0
         /// 单轮锁屏探距窗口上限（秒），超时仍未连上则恢复安静让渡，绝不持续抢蓝牙
@@ -103,8 +105,11 @@ final class MacLanCoordinator {
             guard let lastPeer = lastProbePeerRSSI else {
                 return true
             }
-            // 此前已探过且本机较远：仅当对端信号相对上次发生双向明显变化（|Δ| >= 4 dB）且冷却已过时再探一次，防稳态反复打扰
-            if abs(peerRSSI - lastPeer) >= peerShiftDeltaForReprobe,
+            // 此前已探过且本机较远：
+            // 1) 若对端信号仍在极远噪声底（<= -84 dBm），不因远场底噪 ±6 dB 抖动反复重探浪费射频；
+            // 2) 当对端信号高于远场底噪（> -84 dBm）且相对上次发生双向明显位移（|Δ| >= 4 dB）且冷却已过时再探一次
+            if peerRSSI > peerFarFieldQuietRSSI,
+               abs(peerRSSI - lastPeer) >= peerShiftDeltaForReprobe,
                now.timeIntervalSince(lastProbeRequestedAt) >= probeCooldownSeconds {
                 return true
             }
@@ -128,10 +133,13 @@ final class MacLanCoordinator {
         /// 持主端收到对端 `probe` 请求时，是否应礼貌松手 3.5 秒
         static func shouldAcceptPeerProbeRequest(
             localRSSI: Int?,
+            isHoldingActiveBLE: Bool = true,
             isUserActivelyTypingOrMoving: Bool,
             lastHandoverAt: Date,
             now: Date
         ) -> Bool {
+            // 未真正持有活跃 BLE 连接（如仅在被动扫描或 .connecting）时不存在占线问题，无需空让渡断连
+            guard isHoldingActiveBLE else { return false }
             guard now.timeIntervalSince(lastHandoverAt) >= probeCooldownSeconds else { return false }
             // 本机用户正敲键盘/动鼠标，或手机已经贴脸（>= -48 dBm），拒绝让渡避免无谓断连
             if isUserActivelyTypingOrMoving {
@@ -149,9 +157,10 @@ final class MacLanCoordinator {
         }
 
         /// 持主端是否允许触发「弱信号主动让贤」：
-        /// 仅在本机**确实持有活跃 BLE 连接**（`.connected`）且用户未操作键鼠、信号低于让贤线时触发；
-        /// 避免锁屏/未建连状态下仅因被动扫描瞥见远端弱广播而误让渡蓝牙并消耗冷却。
+        /// 仅在**亮屏桌面态**、本机**确实持有活跃 BLE 连接**（`.connected`）、用户未操作键鼠且信号低于让贤线时触发；
+        /// 锁屏远场交由单次离开只放手 1 次的策略处理，避免在客厅 `-95 dBm` 时每 15 秒循环断连重连。
         static func shouldTriggerActiveWeakHandover(
+            isScreenLocked: Bool,
             hasSharedPeer: Bool,
             isHoldingActiveBLE: Bool,
             isUserActivelyTypingOrMoving: Bool,
@@ -159,7 +168,7 @@ final class MacLanCoordinator {
             unlockThreshold: Double,
             lockThreshold: Double
         ) -> Bool {
-            guard hasSharedPeer, isHoldingActiveBLE, !isUserActivelyTypingOrMoving else {
+            guard !isScreenLocked, hasSharedPeer, isHoldingActiveBLE, !isUserActivelyTypingOrMoving else {
                 return false
             }
             return Double(filteredRSSI) < activeWeakHandoverThreshold(

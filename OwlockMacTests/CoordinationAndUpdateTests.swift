@@ -208,46 +208,92 @@ final class MacLanCoordinatorTests: XCTestCase {
             lastProbeRequestedAt: .distantPast,
             now: t0
         ))
+
+        // Far-field noise jitter (<= -84 dBm, e.g. phone in living room bouncing -95 <-> -88) must NOT trigger endless reprobes
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -88,
+            lastProbePeerRSSI: -95,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: probeSentAt,
+            now: probeSentAt.addingTimeInterval(20.0)
+        ))
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -84,
+            lastProbePeerRSSI: -95,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: probeSentAt,
+            now: probeSentAt.addingTimeInterval(20.0)
+        ))
+
+        // Returning toward the study (> -84 dBm, e.g. -95 -> -80) immediately wakes reprobe again
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldKeepLocalBLEOpenForLockedProbe(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            peerRSSI: -80,
+            lastProbePeerRSSI: -95,
+            probeWindowStart: nil,
+            lastProbeRequestedAt: probeSentAt,
+            now: probeSentAt.addingTimeInterval(8.0)
+        ))
     }
 
     func testLanProbePolicyHostAcceptsOrDeclinesProbeAndThreshold() {
         let now = Date(timeIntervalSince1970: 2_000)
 
+        // Declines if not actually holding an active .connected BLE link
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
+            localRSSI: -92,
+            isHoldingActiveBLE: false,
+            isUserActivelyTypingOrMoving: false,
+            lastHandoverAt: .distantPast,
+            now: now
+        ))
+
         // Declines if user actively typing/moving or phone is right next to host (>= -48 dBm) or within 8s cooldown
         XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
             localRSSI: -66,
+            isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: true,
             lastHandoverAt: .distantPast,
             now: now
         ))
         XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
             localRSSI: -48,
+            isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: false,
             lastHandoverAt: .distantPast,
             now: now
         ))
         XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
             localRSSI: -44,
+            isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: false,
             lastHandoverAt: .distantPast,
             now: now
         ))
         XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
             localRSSI: -66,
+            isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: false,
             lastHandoverAt: now.addingTimeInterval(-7.5),
             now: now
         ))
 
-        // Accepts politely when idle and < -48 dBm (including -52 dBm) once 8s cooldown has elapsed
+        // Accepts politely when connected, idle and < -48 dBm (including -52 dBm) once 8s cooldown has elapsed
         XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
             localRSSI: -52,
+            isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: false,
             lastHandoverAt: now.addingTimeInterval(-8.0),
             now: now
         ))
         XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
             localRSSI: -66,
+            isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: false,
             lastHandoverAt: now.addingTimeInterval(-8.5),
             now: now
@@ -264,9 +310,20 @@ final class MacLanCoordinatorTests: XCTestCase {
         )
     }
 
-    func testActiveWeakHandoverRequiresActiveConnectedBLEAndLockedLocalIsNotPollutedByRelay() {
-        // Not connected (e.g. passive scan while locked) must NEVER trigger active weak handover yield
+    func testActiveWeakHandoverRequiresUnlockedActiveConnectedBLEAndLockedLocalIsNotPollutedByRelay() {
+        // Locked far-field (e.g. phone in living room at -95 dBm) must NEVER loop active weak handover yield
         XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+            isScreenLocked: true,
+            hasSharedPeer: true,
+            isHoldingActiveBLE: true,
+            isUserActivelyTypingOrMoving: false,
+            filteredRSSI: -95,
+            unlockThreshold: -63,
+            lockThreshold: -69
+        ))
+        // Not connected (e.g. passive scan) must NEVER trigger active weak handover yield
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+            isScreenLocked: false,
             hasSharedPeer: true,
             isHoldingActiveBLE: false,
             isUserActivelyTypingOrMoving: false,
@@ -274,8 +331,9 @@ final class MacLanCoordinatorTests: XCTestCase {
             unlockThreshold: -63,
             lockThreshold: -69
         ))
-        // Actively connected & idle & weak below threshold -> yields politely
+        // Unlocked + actively connected & idle & weak below threshold -> yields politely
         XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+            isScreenLocked: false,
             hasSharedPeer: true,
             isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: false,
@@ -285,6 +343,7 @@ final class MacLanCoordinatorTests: XCTestCase {
         ))
         // User typing -> never yields
         XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+            isScreenLocked: false,
             hasSharedPeer: true,
             isHoldingActiveBLE: true,
             isUserActivelyTypingOrMoving: true,

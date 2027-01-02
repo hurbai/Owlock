@@ -294,15 +294,28 @@ extension MacAppController {
                     }
                 }
                 let keyLinkLost = state.linkLostAt.map { now.timeIntervalSince($0) >= autoLockDelaySeconds } ?? false
-                if keySilence >= 30.0 || keyLinkLost {
-                    state.smoother.reset()
-                    state.filteredRSSI = nil
-                    state.hasConfirmedDeepDeparture = true
-                    state.deepDepartureSince = nil
-                    state.lastYieldedPassiveHitAt = nil
-                    state.lockedLanProbeWindowStart = nil
-                    state.lastLanProbePeerRSSI = nil
-                    state.lastLanProbeRequestedAt = .distantPast
+                let keyLongSilent = keySilence >= 30.0
+                if keyLongSilent || keyLinkLost {
+                    // 消费一次 linkLostAt 后立即清零，杜绝后续每 2 秒 Watchdog 重复清空平滑器与 probe 冷却引发 10s 断连乒乓
+                    if keyLinkLost {
+                        state.linkLostAt = nil
+                    }
+                    let needsDepartureReset = state.filteredRSSI != nil
+                        || state.smoother.sampleCount > 0
+                        || state.farWeakWhileLockedSince != nil
+                        || state.lastLanProbePeerRSSI != nil
+                        || !state.isApproachArmed
+                    if needsDepartureReset {
+                        state.smoother.reset()
+                        state.filteredRSSI = nil
+                        state.hasConfirmedDeepDeparture = true
+                        state.deepDepartureSince = nil
+                        state.farWeakWhileLockedSince = nil
+                        state.lastYieldedPassiveHitAt = nil
+                        state.lockedLanProbeWindowStart = nil
+                        state.lastLanProbePeerRSSI = nil
+                        state.lastLanProbeRequestedAt = .distantPast
+                    }
                     if !state.isApproachArmed {
                         state.isApproachArmed = true
                         state.approachAwaySince = nil
@@ -458,9 +471,11 @@ extension MacAppController {
            now.timeIntervalSince(lastLocal) > 5.0 {
             DebugTrace.shared.log("SIG", "smoother_reset_local_return id=\(DebugTrace.shortId(deviceId)) raw=\(rawRSSI)")
             state.smoother.reset()
+            state.farWeakWhileLockedSince = nil
         } else if !isLanRelay, state.localLastSeenAt == nil, state.filteredRSSI != nil {
             DebugTrace.shared.log("SIG", "smoother_reset_first_local id=\(DebugTrace.shortId(deviceId)) raw=\(rawRSSI)")
             state.smoother.reset()
+            state.farWeakWhileLockedSince = nil
         }
         let filteredRSSI = state.smoother.filter(rawRSSI)
         state.rawRSSI = rawRSSI
@@ -502,6 +517,7 @@ extension MacAppController {
                 )
                 let activelyUsing = !lockedNow && screenMonitor.currentHardwareIdleSeconds < 3.0
                 if MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+                    isScreenLocked: lockedNow,
                     hasSharedPeer: hasSharedPeer,
                     isHoldingActiveBLE: isHoldingActiveBLE,
                     isUserActivelyTypingOrMoving: activelyUsing,
@@ -531,8 +547,9 @@ extension MacAppController {
                 }
             }
 
-            // 锁屏后跨房间远距离弱信号主动放手（仅本次离开触发 1 次，避免单机反复断连）
-            if lockedNow && Double(filteredRSSI) <= policy.farWeakReleaseThreshold {
+            // 锁屏后跨房间远距离弱信号主动放手（仅在确实处于 .connected 持主态且本次离开触发 1 次，避免未建连误触发或单机反复断连）
+            let holdingForWeakRelease = singleScanner.isTargetConnected(deviceId)
+            if lockedNow && holdingForWeakRelease && Double(filteredRSSI) <= policy.farWeakReleaseThreshold {
                 if !state.hasReleasedWeakThisDeparture {
                     if let since = state.farWeakWhileLockedSince {
                         if now.timeIntervalSince(since) >= 5.0 {
@@ -545,13 +562,17 @@ extension MacAppController {
                         state.farWeakWhileLockedSince = now
                     }
                 }
-            } else if Double(filteredRSSI) >= lockRssiThreshold {
+            } else if !holdingForWeakRelease || Double(filteredRSSI) >= lockRssiThreshold {
                 state.farWeakWhileLockedSince = nil
-                state.hasReleasedWeakThisDeparture = false
+                if Double(filteredRSSI) >= lockRssiThreshold {
+                    state.hasReleasedWeakThisDeparture = false
+                }
             }
         }
         state.lastRecoveryAttemptAt = .distantPast
-        if state.linkLostAt != nil, Double(max(rawRSSI, filteredRSSI)) >= lockRssiThreshold {
+        if state.linkLostAt != nil,
+           Double(max(rawRSSI, filteredRSSI)) >= lockRssiThreshold
+            || (!isLanRelay && lockedNow && state.isApproachArmed) {
             state.linkLostAt = nil
         }
 

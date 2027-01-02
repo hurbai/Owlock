@@ -238,16 +238,18 @@ extension MacAppController {
             let hasFreshLocal = state.localLastSeenAt.map { now.timeIntervalSince($0) < 6.0 } ?? false
             guard hasFreshLocal else { continue }
             let localRSSI = state.filteredRSSI ?? state.rawRSSI
+            let isHoldingActiveBLE = singleScanner.isTargetConnected(dev.id)
 
             let accepted = MacLanCoordinator.LanProbePolicy.shouldAcceptPeerProbeRequest(
                 localRSSI: localRSSI,
+                isHoldingActiveBLE: isHoldingActiveBLE,
                 isUserActivelyTypingOrMoving: activelyUsing,
                 lastHandoverAt: state.lastLanHandoverAt,
                 now: now
             )
             DebugTrace.shared.log(
                 "LAN",
-                "probe_rx id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) localRSSI=\(localRSSI.map(String.init) ?? "nil") activelyUsing=\(activelyUsing) accepted=\(accepted)"
+                "probe_rx id=\(DebugTrace.shortId(dev.id)) peer=\(peerHostName) localRSSI=\(localRSSI.map(String.init) ?? "nil") connected=\(isHoldingActiveBLE) activelyUsing=\(activelyUsing) accepted=\(accepted)"
             )
             guard accepted else { continue }
 
