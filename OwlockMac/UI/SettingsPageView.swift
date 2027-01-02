@@ -34,7 +34,11 @@ struct SettingsPageView: View {
                             shortcutsCard
                             securityAndCollaborationCard
                             generalCard
-                            UpdateCardView(updater: updater, lang: lang)
+                            UpdateCardView(
+                                updater: updater,
+                                lang: lang,
+                                debugTraceEnabled: $controller.debugTraceEnabled
+                            )
                         }
                         Color.clear
                             .frame(height: 1)
@@ -367,19 +371,6 @@ struct SettingsPageView: View {
                 .controlSize(.small)
                 .fixedSize()
             }
-
-            Divider().opacity(0.6)
-
-            VStack(alignment: .leading, spacing: 3) {
-                ToggleRow(
-                    title: lang.s("settings.debug_trace_logging"),
-                    isOn: $controller.debugTraceEnabled
-                )
-                Text(lang.s("settings.debug_trace_logging_hint"))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
         .cardStyle()
     }
@@ -407,12 +398,57 @@ struct SettingsPageView: View {
     }
 }
 
+// MARK: - Hidden Debug Trace Tap Trigger
+
+struct DebugTapTrigger: Equatable {
+    let requiredTaps: Int
+    let maxInterval: TimeInterval
+    private(set) var tapCount: Int = 0
+    private(set) var lastTapDate: Date?
+
+    init(requiredTaps: Int = 5, maxInterval: TimeInterval = 2.5) {
+        self.requiredTaps = max(1, requiredTaps)
+        self.maxInterval = maxInterval
+    }
+
+    @discardableResult
+    mutating func recordTap(at now: Date = Date()) -> Bool {
+        if let last = lastTapDate {
+            let elapsed = now.timeIntervalSince(last)
+            if elapsed >= 0, elapsed <= maxInterval {
+                tapCount += 1
+            } else {
+                tapCount = 1
+            }
+        } else {
+            tapCount = 1
+        }
+        lastTapDate = now
+
+        if tapCount >= requiredTaps {
+            reset()
+            return true
+        }
+        return false
+    }
+
+    mutating func reset() {
+        tapCount = 0
+        lastTapDate = nil
+    }
+}
+
 // MARK: - Update & About Card
 
 struct UpdateCardView: View {
     @ObservedObject var updater: MacUpdateManager
     let lang: AppLanguage
+    @Binding var debugTraceEnabled: Bool
     @Environment(\.colorScheme) private var colorScheme
+
+    @State private var debugTapTrigger = DebugTapTrigger()
+    @State private var debugToastEnabled: Bool?
+    @State private var debugToastDismissTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -429,13 +465,26 @@ struct UpdateCardView: View {
             HStack(spacing: 6) {
                 Text(lang.s("settings.version"))
                     .font(.system(size: 12.5, weight: .medium))
-                Text("v\(updater.currentVersion)")
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
+                Button {
+                    handleVersionPillTap()
+                } label: {
+                    HStack(spacing: 4) {
+                        if debugTraceEnabled {
+                            Circle()
+                                .fill(OwlockTheme.uiOrange(colorScheme))
+                                .frame(width: 4.5, height: 4.5)
+                        }
+                        Text("v\(updater.currentVersion)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, debugTraceEnabled ? 6 : 5)
                     .padding(.vertical, 1.5)
                     .background(Color.primary.opacity(0.06))
                     .clipShape(Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 Button {
                     Task {
@@ -454,6 +503,27 @@ struct UpdateCardView: View {
                 }
                 .controlSize(.mini)
                 .disabled(updater.isChecking || updater.state.isBusy)
+            }
+
+            if let toastEnabled = debugToastEnabled {
+                HStack(spacing: 5) {
+                    Image(systemName: toastEnabled ? "ant.fill" : "ant")
+                        .font(.system(size: 10))
+                        .foregroundStyle(toastEnabled ? OwlockTheme.uiOrange(colorScheme) : .secondary)
+                    Text(lang.s(toastEnabled ? "settings.debug_trace_enabled" : "settings.debug_trace_disabled"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(toastEnabled ? .primary : .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    (toastEnabled ? OwlockTheme.uiOrange(colorScheme) : Color.primary)
+                        .opacity(colorScheme == .dark ? 0.14 : 0.08)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .transition(.opacity)
             }
 
             updateStatusContent
@@ -490,6 +560,29 @@ struct UpdateCardView: View {
             }
         }
         .cardStyle()
+        .onDisappear {
+            debugToastDismissTask?.cancel()
+            debugToastDismissTask = nil
+            debugToastEnabled = nil
+            debugTapTrigger.reset()
+        }
+    }
+
+    private func handleVersionPillTap() {
+        guard debugTapTrigger.recordTap() else { return }
+        let newValue = !debugTraceEnabled
+        debugTraceEnabled = newValue
+        debugToastDismissTask?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            debugToastEnabled = newValue
+        }
+        debugToastDismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) {
+                debugToastEnabled = nil
+            }
+        }
     }
 
     private func aboutLinkButton(title: String, urlString: String) -> some View {

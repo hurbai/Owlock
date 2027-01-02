@@ -208,4 +208,69 @@ final class LocalizationLogAndSubprocessTests: XCTestCase {
         let cleared = try String(contentsOf: trace.logFileURL, encoding: .utf8)
         XCTAssertTrue(cleared.isEmpty)
     }
+
+    // MARK: - DebugTapTrigger (Hidden 5-Tap Version Pill Toggle)
+
+    func testDebugTapTriggerFiveTapsWithinWindowAndResetsAfterToggle() {
+        var trigger = DebugTapTrigger()
+        let t0 = Date(timeIntervalSince1970: 1_767_225_600)
+
+        XCTAssertFalse(trigger.recordTap(at: t0))
+        XCTAssertEqual(trigger.tapCount, 1)
+
+        XCTAssertFalse(trigger.recordTap(at: t0.addingTimeInterval(0.4)))
+        XCTAssertEqual(trigger.tapCount, 2)
+
+        XCTAssertFalse(trigger.recordTap(at: t0.addingTimeInterval(1.2)))
+        XCTAssertEqual(trigger.tapCount, 3)
+
+        // Exact 2.5s boundary between taps still counts
+        XCTAssertFalse(trigger.recordTap(at: t0.addingTimeInterval(3.7)))
+        XCTAssertEqual(trigger.tapCount, 4)
+
+        // 5th tap within 2.5s triggers toggle and resets state
+        XCTAssertTrue(trigger.recordTap(at: t0.addingTimeInterval(6.2)))
+        XCTAssertEqual(trigger.tapCount, 0)
+        XCTAssertNil(trigger.lastTapDate)
+
+        // Immediately tapping again starts a fresh 5-tap cycle
+        XCTAssertFalse(trigger.recordTap(at: t0.addingTimeInterval(6.4)))
+        XCTAssertEqual(trigger.tapCount, 1)
+    }
+
+    func testDebugTapTriggerInterTapTimeoutResetsToOneAndLocalizationKeysResolve() {
+        var trigger = DebugTapTrigger()
+        let t0 = Date(timeIntervalSince1970: 1_767_225_600)
+
+        XCTAssertFalse(trigger.recordTap(at: t0))
+        XCTAssertFalse(trigger.recordTap(at: t0.addingTimeInterval(0.5)))
+        XCTAssertFalse(trigger.recordTap(at: t0.addingTimeInterval(1.0)))
+        XCTAssertEqual(trigger.tapCount, 3)
+
+        // > 2.5s gap resets count to 1
+        let tReset = t0.addingTimeInterval(3.51)
+        XCTAssertFalse(trigger.recordTap(at: tReset))
+        XCTAssertEqual(trigger.tapCount, 1)
+
+        // Backwards timestamp also safely resets count to 1
+        XCTAssertFalse(trigger.recordTap(at: tReset.addingTimeInterval(-1.0)))
+        XCTAssertEqual(trigger.tapCount, 1)
+
+        // 4 more taps within window complete the 5-tap toggle
+        for step in 1...3 {
+            XCTAssertFalse(trigger.recordTap(at: tReset.addingTimeInterval(-1.0 + Double(step) * 0.3)))
+            XCTAssertEqual(trigger.tapCount, step + 1)
+        }
+        XCTAssertTrue(trigger.recordTap(at: tReset.addingTimeInterval(-1.0 + 1.2)))
+        XCTAssertEqual(trigger.tapCount, 0)
+
+        // Verify 5-tap toast localization keys exist across all 3 locales
+        for locale in [AppLanguage.en, .zhHans, .zhHant] {
+            let enabledText = locale.s("settings.debug_trace_enabled")
+            let disabledText = locale.s("settings.debug_trace_disabled")
+            XCTAssertNotEqual(enabledText, "settings.debug_trace_enabled")
+            XCTAssertNotEqual(disabledText, "settings.debug_trace_disabled")
+            XCTAssertTrue(enabledText.contains("mac_debug.log"))
+        }
+    }
 }

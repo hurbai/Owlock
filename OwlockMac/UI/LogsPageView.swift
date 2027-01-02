@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct LogsPageView: View {
     @ObservedObject var controller: MacAppController
@@ -160,7 +161,11 @@ struct LogsPageView: View {
                 systemName: "folder",
                 tooltip: lang.s("logs.open_raw_log_file")
             ) {
-                controller.openLogFile()
+                if NSEvent.modifierFlags.contains(.option) {
+                    controller.openDebugLogFile()
+                } else {
+                    controller.openLogFile()
+                }
             }
 
             if controller.debugTraceEnabled {

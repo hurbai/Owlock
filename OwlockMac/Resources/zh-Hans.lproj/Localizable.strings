@@ -187,8 +187,8 @@
 "settings.checks_at_most_once_per" = "开启后每天最多静默检查一次；关闭后仅手动点击时联网";
 "settings.copy" = "复制命令";
 "settings.current_mac_login_password" = "输入当前 Mac 登录密码";
-"settings.debug_trace_logging" = "详细调试日志";
-"settings.debug_trace_logging_hint" = "排查蓝牙与多机延迟用，写入独立 mac_debug.log（绝不记录密码）";
+"settings.debug_trace_disabled" = "已关闭详细调试日志";
+"settings.debug_trace_enabled" = "已开启详细调试日志 (mac_debug.log)";
 "settings.delete" = "删除";
 "settings.delete_2" = "确认删除";
 "settings.detect_other_macs_on_lan" = "通过 Bonjour 发现同局域网绑定同一设备的其他 Mac 并提醒";
