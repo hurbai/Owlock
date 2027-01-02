@@ -177,6 +177,31 @@ final class MacLanCoordinator {
             )
         }
 
+        /// 锁屏待解锁冲刺保护边距（dB）：本机实测有效信号已进入 `targetRSSI - 4 dB` 且对端未贴脸，或已命中 `hit1` 等待确认时，
+        /// 绝不向对端让渡断开本机蓝牙，优先稳稳跑完最后 ~0.5 秒解锁桌面，解锁后再走亮屏主从让渡。
+        static let approachSprintProtectMargin: Double = 4.0
+
+        static func shouldProtectLocalBLEForApproachSprint(
+            isScreenLocked: Bool,
+            isApproachArmed: Bool,
+            hasFreshLocalBLE: Bool,
+            localEffectiveRSSI: Int?,
+            peerRSSI: Int,
+            targetRSSI: Double,
+            consecutiveApproachHits: Int
+        ) -> Bool {
+            guard isScreenLocked, isApproachArmed, hasFreshLocalBLE else { return false }
+            if consecutiveApproachHits > 0 {
+                return true
+            }
+            if peerRSSI < peerCloseEnoughRSSI,
+               let localEffectiveRSSI,
+               Double(localEffectiveRSSI) >= targetRSSI - approachSprintProtectMargin {
+                return true
+            }
+            return false
+        }
+
         /// 收到局域网转发信号时，是否应灌入本机信号平滑器与走近状态机：
         /// 锁屏态下若本机已有新鲜本地蓝牙信号且正保持本地开放测距或已有待确认走近命中（`hit1`），
         /// 绝不用对端转发信号覆盖平滑器或清零 `consecutiveApproachHits`。

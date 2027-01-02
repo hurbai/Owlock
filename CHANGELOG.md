@@ -4,6 +4,15 @@
 
 ---
 
+## [v1.0.35] - 2027-01-02
+
+### 修复
+- **修复锁屏临门解锁瞬间（`hit1`）误让渡自断蓝牙导致延迟 ~7 秒**：
+  - 在 `LanProbePolicy` 新增 `shouldProtectLocalBLEForApproachSprint` 冲刺保护策略：锁屏待解锁端只要已有新鲜本地蓝牙信号且已命中 `hit1` 待确认（或实测有效信号已进入 `targetRSSI - 4 dB` 临近解锁区且对端未贴脸），绝不因收到对端局域网转发而执行 `yield_enter` 断开自身蓝牙，优先稳稳跑完最后 ~0.5 秒解锁桌面；解锁回桌面后再按正常亮屏主从规则让渡，既保证双机走近都能及时解锁，又不引发稳态抢蓝牙。
+- **单元测试扩展**：新增 `testApproachSprintProtectsLocalBLEFromPrematureLanYield` 覆盖临门 `hit1`、冲刺区保护与对端贴脸礼让边界（共 49 项单元测试）。
+
+---
+
 ## [v1.0.34] - 2027-01-02
 
 ### 修复（消除双机远场每 10 秒 `probe ↔ yield` 断连循环与耗电）

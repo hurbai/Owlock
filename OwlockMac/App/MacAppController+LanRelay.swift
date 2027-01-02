@@ -81,6 +81,35 @@ extension MacAppController {
             var state = singleKeyStates[dev.id] ?? SingleKeySignalState()
             let hasFreshLocalBLE = state.localLastSeenAt.map { now.timeIntervalSince($0) < 4.0 } ?? false
             let localRSSI = hasFreshLocalBLE ? (state.filteredRSSI ?? state.rawRSSI) : nil
+            let localEffectiveRSSI: Int? = hasFreshLocalBLE ? {
+                if let f = state.filteredRSSI, let r = state.rawRSSI { return max(f, r) }
+                return state.rawRSSI ?? state.filteredRSSI
+            }() : nil
+
+            // 锁屏临门冲刺保护：若本机已有新鲜本地蓝牙且已命中 hit1 待确认，或实测信号已进入解锁冲刺区（>= target - 4 dB 且对端未贴脸），
+            // 绝不因对端 LAN 转发而 yield_enter 自断蓝牙（避免白等 5.5~7s），等本机 0.5s 解开桌面后再走亮屏主从让渡
+            let sprintTargetRSSI = proximityPolicy.effectiveApproachUnlockThreshold(
+                hasConfirmedDeepDeparture: state.hasConfirmedDeepDeparture,
+                suppressedBorderline: suppressBorderlineApproachInCurrentLock
+            )
+            if MacLanCoordinator.LanProbePolicy.shouldProtectLocalBLEForApproachSprint(
+                isScreenLocked: lockedNow,
+                isApproachArmed: isApproachUnlockActive && state.isApproachArmed,
+                hasFreshLocalBLE: hasFreshLocalBLE,
+                localEffectiveRSSI: localEffectiveRSSI,
+                peerRSSI: rssi,
+                targetRSSI: sprintTargetRSSI,
+                consecutiveApproachHits: state.consecutiveApproachHits
+            ) {
+                DebugTrace.shared.logThrottled(
+                    key: "lan.sprint_protect.\(dev.id)",
+                    minInterval: 2.0,
+                    category: "LAN",
+                    "protect_approach_sprint id=\(DebugTrace.shortId(dev.id)) localEff=\(localEffectiveRSSI.map(String.init) ?? "nil") target=\(Int(sprintTargetRSSI)) hits=\(state.consecutiveApproachHits) peer=\(peerHostName)(\(rssi))"
+                )
+                continue
+            }
+
             // 若本机本地蓝牙已断流，或双方同时连上但对端明显更近（>= +4 dB）或仲裁由对端持主，则采用对端信号
             if hasFreshLocalBLE && !lanCoordinator.shouldYieldBLE(localRSSI: localRSSI, peerRSSI: rssi, toPeerId: peerId) {
                 DebugTrace.shared.logThrottled(

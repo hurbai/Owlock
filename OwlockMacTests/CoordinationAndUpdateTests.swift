@@ -380,6 +380,69 @@ final class MacLanCoordinatorTests: XCTestCase {
             hasPendingApproachHit: false
         ))
     }
+
+    func testApproachSprintProtectsLocalBLEFromPrematureLanYield() {
+        // Real incident (20:46:53): Mac mini at hit1 (-65 >= -66) receives peer -59 -> MUST protect local BLE
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldProtectLocalBLEForApproachSprint(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasFreshLocalBLE: true,
+            localEffectiveRSSI: -65,
+            peerRSSI: -59,
+            targetRSSI: -66,
+            consecutiveApproachHits: 1
+        ))
+        // Even if peer is face-to-face (-46), once this Mac already hit1 (>= target), finish the last 0.5s unlock first
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldProtectLocalBLEForApproachSprint(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasFreshLocalBLE: true,
+            localEffectiveRSSI: -65,
+            peerRSSI: -46,
+            targetRSSI: -66,
+            consecutiveApproachHits: 1
+        ))
+        // Approaching within 4 dB of unlock (-69 vs -66) while peer is not face-to-face (-59 < -48) -> protect sprint
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldProtectLocalBLEForApproachSprint(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasFreshLocalBLE: true,
+            localEffectiveRSSI: -69,
+            peerRSSI: -59,
+            targetRSSI: -66,
+            consecutiveApproachHits: 0
+        ))
+        // Sitting face-to-face at peer (-42 >= -48) while this Mac is below unlock (-69, hits=0) -> yield politely (no contention)
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldProtectLocalBLEForApproachSprint(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasFreshLocalBLE: true,
+            localEffectiveRSSI: -69,
+            peerRSSI: -42,
+            targetRSSI: -66,
+            consecutiveApproachHits: 0
+        ))
+        // Far away (-75 < -66 - 4) with hits=0 -> does not block normal yield
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldProtectLocalBLEForApproachSprint(
+            isScreenLocked: true,
+            isApproachArmed: true,
+            hasFreshLocalBLE: true,
+            localEffectiveRSSI: -75,
+            peerRSSI: -59,
+            targetRSSI: -66,
+            consecutiveApproachHits: 0
+        ))
+        // Unlocked -> normal LAN handover applies
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldProtectLocalBLEForApproachSprint(
+            isScreenLocked: false,
+            isApproachArmed: false,
+            hasFreshLocalBLE: true,
+            localEffectiveRSSI: -65,
+            peerRSSI: -59,
+            targetRSSI: -66,
+            consecutiveApproachHits: 0
+        ))
+    }
 }
 
 final class MacUpdateManagerTests: XCTestCase {
