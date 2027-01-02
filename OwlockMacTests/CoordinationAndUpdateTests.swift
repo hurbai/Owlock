@@ -443,6 +443,102 @@ final class MacLanCoordinatorTests: XCTestCase {
             consecutiveApproachHits: 0
         ))
     }
+
+    func testLanHandoverPeerDropDetectionAndSilenceAutoLockDeferral() {
+        let activePeer = MacLanCoordinator.ConflictNotice(
+            peerId: "peer-a",
+            peerHostName: "hurbai",
+            deviceNames: ["iPhone 15 Pro"],
+            peerHoldingActiveBLE: true,
+            peerRelayEnabled: true,
+            isActivelyRelaying: true
+        )
+        let droppedHoldPeer = MacLanCoordinator.ConflictNotice(
+            peerId: "peer-a",
+            peerHostName: "hurbai",
+            deviceNames: ["iPhone 15 Pro"],
+            peerHoldingActiveBLE: false,
+            peerRelayEnabled: true,
+            isActivelyRelaying: false
+        )
+        let droppedTcpOnlyPeer = MacLanCoordinator.ConflictNotice(
+            peerId: "peer-a",
+            peerHostName: "hurbai",
+            deviceNames: ["iPhone 15 Pro"],
+            peerHoldingActiveBLE: true,
+            peerRelayEnabled: true,
+            isActivelyRelaying: false
+        )
+        let passiveBoundPeer = MacLanCoordinator.ConflictNotice(
+            peerId: "peer-a",
+            peerHostName: "hurbai",
+            deviceNames: ["iPhone 15 Pro"],
+            peerHoldingActiveBLE: false,
+            peerRelayEnabled: true,
+            isActivelyRelaying: false
+        )
+
+        // Real incident (21:02:44): peer TXT drops connected=[] -> detected as active relay drop
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.didActiveRelayPeerDrop(
+            previous: [activePeer],
+            current: [droppedHoldPeer],
+            hadYieldedTargets: false
+        ))
+        // Abrupt crash / update exit where TCP drops before mDNS TXT expires -> detected immediately
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.didActiveRelayPeerDrop(
+            previous: [activePeer],
+            current: [droppedTcpOnlyPeer],
+            hadYieldedTargets: false
+        ))
+        // All peers disappear while local Mac was yielded -> detected
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.didActiveRelayPeerDrop(
+            previous: [passiveBoundPeer],
+            current: [],
+            hadYieldedTargets: true
+        ))
+        // Steady state or peer gaining connection -> NOT a drop
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.didActiveRelayPeerDrop(
+            previous: [activePeer],
+            current: [activePeer],
+            hadYieldedTargets: true
+        ))
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.didActiveRelayPeerDrop(
+            previous: [passiveBoundPeer],
+            current: [activePeer],
+            hadYieldedTargets: false
+        ))
+
+        // Silence auto-lock deferral during 10s LAN handover grace (e.g. peer restarted for update)
+        XCTAssertEqual(MacLanCoordinator.LanProbePolicy.handoverSilenceLockGraceSeconds, 10.0)
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldDeferSilenceAutoLockForLanHandover(
+            lanRelayActive: true,
+            sinceHandoverTransition: 1.9,
+            allKeysExplicitlyWeak: false
+        ))
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldDeferSilenceAutoLockForLanHandover(
+            lanRelayActive: true,
+            sinceHandoverTransition: 9.9,
+            allKeysExplicitlyWeak: false
+        ))
+        // Once 10s handover grace elapses, genuine departure locks cleanly
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldDeferSilenceAutoLockForLanHandover(
+            lanRelayActive: true,
+            sinceHandoverTransition: 10.0,
+            allKeysExplicitlyWeak: false
+        ))
+        // If all keys already explicitly measured weak (< lockRssiThreshold), never delay auto-lock
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldDeferSilenceAutoLockForLanHandover(
+            lanRelayActive: true,
+            sinceHandoverTransition: 2.0,
+            allKeysExplicitlyWeak: true
+        ))
+        // If LAN signal relay is disabled, never defer
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldDeferSilenceAutoLockForLanHandover(
+            lanRelayActive: false,
+            sinceHandoverTransition: 2.0,
+            allKeysExplicitlyWeak: false
+        ))
+    }
 }
 
 final class MacUpdateManagerTests: XCTestCase {

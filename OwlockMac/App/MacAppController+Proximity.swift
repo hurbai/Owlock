@@ -362,14 +362,15 @@ extension MacAppController {
                     userInteractedSinceApproachUnlock = true
                 }
             }
-            let hasSharedRelayPeer = lanConflictDetectionEnabled
-                && lanSignalRelayEnabled
+            let lanRelayActive = lanConflictDetectionEnabled && lanSignalRelayEnabled
+            let hasSharedRelayPeer = lanRelayActive
                 && lanConflicts.contains(where: { $0.peerRelayEnabled })
             let hasActiveRelayPeer = hasSharedRelayPeer
                 && lanConflicts.contains(where: { $0.peerRelayEnabled && $0.peerHoldingActiveBLE })
-            let inLanHandoverGrace = lanConflictDetectionEnabled
-                && lanSignalRelayEnabled
-                && now.timeIntervalSince(lastLanHandoverTransitionAt) < 10.0
+            let sinceLanHandover = now.timeIntervalSince(lastLanHandoverTransitionAt)
+            let inLanHandoverGrace = lanRelayActive
+                && sinceLanHandover >= 0
+                && sinceLanHandover < MacLanCoordinator.LanProbePolicy.handoverSilenceLockGraceSeconds
             let silenceLimit = max(autoLockDelaySeconds + 10.0, 15.0) + ((hasActiveRelayPeer || inLanHandoverGrace) ? 5.0 : 0.0)
             let linkLostGrace: TimeInterval = (hasSharedRelayPeer || inLanHandoverGrace)
                 ? max(autoLockDelaySeconds, 10.0)
@@ -406,8 +407,27 @@ extension MacAppController {
                 guard let lostAt = singleKeyStates[dev.id]?.linkLostAt else { return false }
                 return now.timeIntervalSince(lostAt) >= linkLostGrace
             }
+            let allKeysExplicitlyWeak = !singleModeDevices.contains { dev in
+                guard let state = singleKeyStates[dev.id],
+                      let f = state.filteredRSSI,
+                      let lastSeen = state.lastSeenAt else { return false }
+                return Double(f) >= lockRssiThreshold && now.timeIntervalSince(lastSeen) < 60.0
+            }
 
             if allKeysGone {
+                if MacLanCoordinator.LanProbePolicy.shouldDeferSilenceAutoLockForLanHandover(
+                    lanRelayActive: lanRelayActive,
+                    sinceHandoverTransition: sinceLanHandover,
+                    allKeysExplicitlyWeak: allKeysExplicitlyWeak
+                ) {
+                    DebugTrace.shared.logThrottled(
+                        key: "autolock.lan_handover_defer",
+                        minInterval: 3.0,
+                        category: "AUTOLOCK",
+                        "defer_lan_handover elapsed=\(String(format: "%.1f", sinceLanHandover))s/\(String(format: "%.0f", MacLanCoordinator.LanProbePolicy.handoverSilenceLockGraceSeconds))s silence=\(String(format: "%.1f", freshestSilence))s"
+                    )
+                    return
+                }
                 if isPhoneConnected && freshestSilence >= silenceLimit {
                     isPhoneConnected = false
                     currentRSSI = nil

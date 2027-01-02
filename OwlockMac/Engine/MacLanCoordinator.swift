@@ -81,6 +81,9 @@ final class MacLanCoordinator {
         /// 持主端主动弱信号让贤的连续持续时长（秒）与冷却（秒）
         static let weakHandoverDurationSeconds: TimeInterval = 2.0
         static let weakHandoverCooldownSeconds: TimeInterval = 15.0
+        /// 同局域网持主对端掉线/重启更新或本机被动让渡过期后的接管宽限期（秒）：
+        /// 给本机留足一轮独立扫连时间接管蓝牙，避免对端更新重启瞬间导致本机静默误锁
+        static let handoverSilenceLockGraceSeconds: TimeInterval = 10.0
 
         /// 锁屏待解锁端收到对端转发信号时，是否应保持本机 BLE 开放以便自测真实距离
         static func shouldKeepLocalBLEOpenForLockedProbe(
@@ -215,6 +218,39 @@ final class MacLanCoordinator {
                 return false
             }
             return true
+        }
+
+        /// 判断同局域网中正在持主或中继的对端是否刚刚掉线/松手/重启退出：
+        /// - 任一开启共享且正持主（`peerHoldingActiveBLE`）或活跃中继（`isActivelyRelaying`）的对端不再处于该状态；
+        /// - 或所有对端均已消失且本机此前正处于局域网让渡态。
+        static func didActiveRelayPeerDrop(
+            previous: [ConflictNotice],
+            current: [ConflictNotice],
+            hadYieldedTargets: Bool
+        ) -> Bool {
+            let prevActiveHolders = Set(previous.filter { $0.peerRelayEnabled && $0.peerHoldingActiveBLE }.map(\.peerId))
+            let currActiveHolders = Set(current.filter { $0.peerRelayEnabled && $0.peerHoldingActiveBLE }.map(\.peerId))
+            if !prevActiveHolders.subtracting(currActiveHolders).isEmpty {
+                return true
+            }
+            let prevRelaying = Set(previous.filter(\.isActivelyRelaying).map(\.peerId))
+            let currRelaying = Set(current.filter(\.isActivelyRelaying).map(\.peerId))
+            if !prevRelaying.subtracting(currRelaying).isEmpty {
+                return true
+            }
+            return current.isEmpty && hadYieldedTargets
+        }
+
+        /// 亮屏静默自动锁屏是否应因「刚发生局域网主从交接/对端重启」而暂缓：
+        /// 仅在开启同局域网信号共享、距最近一次交接/掉线/让渡过期未满 10 秒、且并非所有钥匙都已实测跌破锁屏弱信号线时暂缓；
+        /// 若用户确实走远导致所有钥匙都实测跌破锁屏线，仍按正常确认时长锁屏不拖延。
+        static func shouldDeferSilenceAutoLockForLanHandover(
+            lanRelayActive: Bool,
+            sinceHandoverTransition: TimeInterval,
+            allKeysExplicitlyWeak: Bool
+        ) -> Bool {
+            guard lanRelayActive, !allKeysExplicitlyWeak else { return false }
+            return sinceHandoverTransition >= 0 && sinceHandoverTransition < handoverSilenceLockGraceSeconds
         }
     }
 

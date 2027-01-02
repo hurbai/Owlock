@@ -4,6 +4,16 @@
 
 ---
 
+## [v1.0.36] - 2027-01-02
+
+### 修复
+- **修复同局域网双机前后更新重启或对端掉线瞬间的静默误锁屏**：
+  - 在 `MacAppController+LanRelay` 补齐两处交接宽限期触发点：当此前处于让渡态的钥匙发生被动过期（`refreshLanYieldedTargets`），或正在持主/活跃中继的对端刚释放蓝牙/断开重启（`onConflictsChanged` 捕获 `didActiveRelayPeerDrop`）时，自动刷新 `lastLanHandoverTransitionAt`；
+  - 在 `LanProbePolicy` 新增 `didActiveRelayPeerDrop` 与 `shouldDeferSilenceAutoLockForLanHandover`（10 秒接管宽限期）：亮屏态下若刚经历同局域网主从交接且并非所有钥匙都已实测跌破锁屏弱信号线，暂缓静默判离锁屏并保持本机持续抢连蓝牙，彻底避免“对端更新重启刚松手 1 秒本机就误锁、3 秒后又秒解”的抖动；若用户确实走远或宽限期满 10 秒仍无信号，则照常自动锁屏。
+- **单元测试扩展**：新增 `testLanHandoverPeerDropDetectionAndSilenceAutoLockDeferral` 覆盖对端松手/TCP 突断/让渡清空检测及 10 秒接管宽限期边界（共 50 项单元测试）。
+
+---
+
 ## [v1.0.35] - 2027-01-02
 
 ### 修复

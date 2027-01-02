@@ -6,7 +6,23 @@ extension MacAppController {
     func bindLanCoordinatorCallbacks() {
         lanCoordinator.onConflictsChanged = { [weak self] conflicts in
             guard let self else { return }
+            let previousConflicts = self.lanConflicts
+            let hadYieldedTargets = !self.lanYieldedUntil.isEmpty
             self.lanConflicts = conflicts
+            if self.lanConflictDetectionEnabled && self.lanSignalRelayEnabled,
+               MacLanCoordinator.LanProbePolicy.didActiveRelayPeerDrop(
+                   previous: previousConflicts,
+                   current: conflicts,
+                   hadYieldedTargets: hadYieldedTargets
+               ) {
+                self.lastLanHandoverTransitionAt = Date()
+                let prevActive = previousConflicts.filter { ($0.peerRelayEnabled && $0.peerHoldingActiveBLE) || $0.isActivelyRelaying }.count
+                let currActive = conflicts.filter { ($0.peerRelayEnabled && $0.peerHoldingActiveBLE) || $0.isActivelyRelaying }.count
+                DebugTrace.shared.log(
+                    "LAN",
+                    "handover_grace_peer_drop prevActive=\(prevActive) currActive=\(currActive) yielded=\(hadYieldedTargets)"
+                )
+            }
             if conflicts.isEmpty {
                 self.dismissedLanConflictSignature = nil
                 self.activeLanRelayPeerName = nil
@@ -364,7 +380,14 @@ extension MacAppController {
             singleScanner.setLanYieldedTargets([])
             return
         }
-        lanYieldedUntil = lanYieldedUntil.filter { $0.value > now }
-        singleScanner.setLanYieldedTargets(Set(lanYieldedUntil.keys))
+        let previousCount = lanYieldedUntil.count
+        let active = lanYieldedUntil.filter { $0.value > now }
+        let expiredCount = previousCount - active.count
+        lanYieldedUntil = active
+        if expiredCount > 0 {
+            lastLanHandoverTransitionAt = now
+            DebugTrace.shared.log("LAN", "handover_grace_yield_expired count=\(expiredCount)")
+        }
+        singleScanner.setLanYieldedTargets(Set(active.keys))
     }
 }
