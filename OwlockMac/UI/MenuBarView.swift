@@ -83,7 +83,11 @@ struct MenuBarView: View {
                     }
 
                     if let conflict = LanConflictBannerView.visibleConflict(for: controller) {
-                        LanConflictBannerView(controller: controller, conflict: conflict)
+                        LanConflictBannerView(
+                            controller: controller,
+                            conflict: conflict,
+                            onOpenSettings: { openSettings(scrollToUpdate: false) }
+                        )
                     }
 
                     DeviceCardView(controller: controller, showSignalChart: showSignalChart)

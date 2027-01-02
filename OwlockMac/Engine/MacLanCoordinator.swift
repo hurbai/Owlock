@@ -4,11 +4,27 @@ import CryptoKit
 
 /// 轻量级局域网 Bonjour 多机冲突检测与同桌信号协作器：
 /// - 发现层：通过 `_owlock._tcp` mDNS TXT 广播脱敏设备指纹（8 位 SHA-256，不广播原始设备名）与活跃连接状态，零服务器、稳态零流量；
-/// - 协作层：仅当双方均显式开启「同桌多机信号共享」时，才按需建立局域网直连 TCP 转发 `{fp, rssi}`，绝不传输任何密码或解锁指令。
+/// - 配对与认证层：首次开启「同桌多机信号共享」时通过一次性 6 位配对码 + X25519 ECDH 协商 256-bit 长期共享密钥；
+///   日常信号连接强制执行双向挑战-应答（HKDF + HMAC-SHA256）与逐消息递增序号防重放校验，未配对设备一律拒绝中继，绝不传输开机密码。
 @MainActor
 final class MacLanCoordinator {
     static let serviceType = "_owlock._tcp"
     private static let instanceIdDefaultsKey = OwlockDefaults.Key.lanInstanceId
+    static let pairingCodeTTLSeconds: TimeInterval = 180.0
+    static let maxPairingFailedAttempts: Int = 5
+
+    enum PairingError: Equatable, Sendable {
+        case peerNotFound
+        case invalidCode
+        case notHosting
+        case connectionFailed
+        case cancelled
+    }
+
+    enum PairingResult: Equatable, Sendable {
+        case success(hostName: String)
+        case failure(PairingError)
+    }
 
     struct LocalKeyDescriptor: Equatable {
         let id: UUID
@@ -22,8 +38,29 @@ final class MacLanCoordinator {
         var boundKeys: Set<String>
         var connectedKeys: Set<String>
         var relayEnabled: Bool
+        var isHostingPairing: Bool
         var protocolVersion: Int
         var endpoint: NWEndpoint
+
+        init(
+            id: String,
+            hostName: String,
+            boundKeys: Set<String>,
+            connectedKeys: Set<String>,
+            relayEnabled: Bool,
+            isHostingPairing: Bool = false,
+            protocolVersion: Int,
+            endpoint: NWEndpoint
+        ) {
+            self.id = id
+            self.hostName = hostName
+            self.boundKeys = boundKeys
+            self.connectedKeys = connectedKeys
+            self.relayEnabled = relayEnabled
+            self.isHostingPairing = isHostingPairing
+            self.protocolVersion = protocolVersion
+            self.endpoint = endpoint
+        }
 
         static func == (lhs: PeerInfo, rhs: PeerInfo) -> Bool {
             lhs.id == rhs.id
@@ -31,6 +68,7 @@ final class MacLanCoordinator {
                 && lhs.boundKeys == rhs.boundKeys
                 && lhs.connectedKeys == rhs.connectedKeys
                 && lhs.relayEnabled == rhs.relayEnabled
+                && lhs.isHostingPairing == rhs.isHostingPairing
                 && lhs.protocolVersion == rhs.protocolVersion
                 && lhs.endpoint == rhs.endpoint
         }
@@ -42,7 +80,26 @@ final class MacLanCoordinator {
         let deviceNames: [String]
         let peerHoldingActiveBLE: Bool
         let peerRelayEnabled: Bool
+        let isPaired: Bool
         let isActivelyRelaying: Bool
+
+        init(
+            peerId: String,
+            peerHostName: String,
+            deviceNames: [String],
+            peerHoldingActiveBLE: Bool,
+            peerRelayEnabled: Bool,
+            isPaired: Bool = true,
+            isActivelyRelaying: Bool
+        ) {
+            self.peerId = peerId
+            self.peerHostName = peerHostName
+            self.deviceNames = deviceNames
+            self.peerHoldingActiveBLE = peerHoldingActiveBLE
+            self.peerRelayEnabled = peerRelayEnabled
+            self.isPaired = isPaired
+            self.isActivelyRelaying = isActivelyRelaying
+        }
 
         var id: String { peerId }
         var signature: String {
@@ -53,6 +110,10 @@ final class MacLanCoordinator {
     // MARK: - Callbacks
 
     var onConflictsChanged: (([ConflictNotice]) -> Void)?
+    var onDiscoveredPeersChanged: (([PeerInfo]) -> Void)?
+    var onPairedPeersChanged: (([LanPairedPeer]) -> Void)?
+    var onPairingStateChanged: ((String?, Date?) -> Void)?
+    var onPairingCompleted: ((String) -> Void)?
     var onPeerHostNamesChanged: ((Set<String>) -> Void)?
     var onRelayedRSSI: ((String, Int, String, String) -> Void)?
     var onRelayedLost: ((String, String) -> Void)?
@@ -298,9 +359,16 @@ final class MacLanCoordinator {
 
     private let instanceId: String
     private let localHostName: String
+    private let pairingStore: LanPairingStore
 
     private(set) var discoveryEnabled: Bool = false
     private(set) var relayEnabled: Bool = false
+
+    private var pairedPeers: [String: LanPairedPeer] = [:]
+    private(set) var activePairingCode: String? = nil
+    private(set) var activePairingExpiresAt: Date? = nil
+    private var activePairingFailedAttempts: Int = 0
+    private var pairingHostTimer: Timer?
 
     private var localKeys: [LocalKeyDescriptor] = []
     private var activeLocalFingerprints: Set<String> = []
@@ -315,12 +383,27 @@ final class MacLanCoordinator {
     private var loggedConflictSignatures: Set<String> = []
     private var loggedRelayConnectedPeers: Set<String> = []
 
-    // 作为信号提供方（Server）：记录订阅本机信号的同桌对端
+    private struct PendingHostPairing {
+        let joinerId: String
+        let joinerHost: String
+        let longTermKeyData: Data
+        let confirmKey: SymmetricKey
+        let hostPub: Data
+        let joinerPub: Data
+    }
+
+    // 作为信号提供方（Server）：记录订阅本机信号的已配对同桌对端
     private final class IncomingSubscriber {
         let id: ObjectIdentifier
         let connection: NWConnection
+        let serverNonce: Data = LanPairingCrypto.randomNonce()
         var peerId: String = ""
         var subscribedKeys: Set<String> = []
+        var sessionKey: SymmetricKey? = nil
+        var isAuthenticated: Bool = false
+        var txSeq: UInt64 = 0
+        var lastRxSeq: UInt64 = 0
+        var pendingPairing: PendingHostPairing? = nil
         var buffer = Data()
 
         init(connection: NWConnection) {
@@ -332,13 +415,17 @@ final class MacLanCoordinator {
     private var lastRelaySendAt: [String: Date] = [:]
     private var latestLocalRSSI: [String: (rssi: Int, timestamp: Date)] = [:]
 
-    // 作为信号接收方（Client）：按需连向正在持有活跃 BLE 的同桌对端
+    // 作为信号接收方（Client）：按需连向已配对的同桌对端
     private final class OutgoingSubscription {
         let peerId: String
         let peerHostName: String
         let endpoint: NWEndpoint
         let connection: NWConnection
         var subscribedKeys: Set<String>
+        var sessionKey: SymmetricKey? = nil
+        var isAuthenticated: Bool = false
+        var txSeq: UInt64 = 0
+        var lastRxSeq: UInt64 = 0
         var buffer = Data()
         var isReady = false
         let createdAt = Date()
@@ -353,6 +440,30 @@ final class MacLanCoordinator {
             self.subscribedKeys = keys
         }
     }
+
+    private final class OutgoingPairingSession {
+        let peer: PeerInfo
+        let code: String
+        let connection: NWConnection
+        let joinerPriv = Curve25519.KeyAgreement.PrivateKey()
+        let joinerNonce = LanPairingCrypto.randomNonce()
+        var pendingLongTermKey: Data? = nil
+        var resolvedHostName: String
+        var buffer = Data()
+        var timeoutTimer: Timer?
+        var completed = false
+        let completion: (PairingResult) -> Void
+
+        init(peer: PeerInfo, code: String, connection: NWConnection, completion: @escaping (PairingResult) -> Void) {
+            self.peer = peer
+            self.code = code
+            self.connection = connection
+            self.resolvedHostName = peer.hostName
+            self.completion = completion
+        }
+    }
+
+    private var activeOutgoingPairing: OutgoingPairingSession?
     private var outgoingSubscriptions: [String: OutgoingSubscription] = [:]
     private var retryTimers: [String: Timer] = [:]
     private var listenerRetryTimer: Timer?
@@ -361,7 +472,9 @@ final class MacLanCoordinator {
     private var browserRetryAttempt: Int = 0
     private static let bonjourRetryDelays: [TimeInterval] = [2.0, 5.0, 15.0]
 
-    init(instanceId overrideInstanceId: String? = nil) {
+    init(instanceId overrideInstanceId: String? = nil, pairingStore: LanPairingStore = LanPairingStore()) {
+        self.pairingStore = pairingStore
+        self.pairedPeers = pairingStore.loadAll()
         if let overrideInstanceId, !overrideInstanceId.isEmpty {
             self.instanceId = overrideInstanceId
         } else if let saved = UserDefaults.standard.string(forKey: Self.instanceIdDefaultsKey), saved.count == 8 {
@@ -378,6 +491,9 @@ final class MacLanCoordinator {
     }
 
     deinit {
+        pairingHostTimer?.invalidate()
+        activeOutgoingPairing?.timeoutTimer?.invalidate()
+        activeOutgoingPairing?.connection.cancel()
         listenerRetryTimer?.invalidate()
         browserRetryTimer?.invalidate()
         for timer in retryTimers.values {
@@ -447,7 +563,259 @@ final class MacLanCoordinator {
         recomputeConflictsAndRelay()
     }
 
-    /// 本地真实 BLE 收到新信号时调用：若有同桌对端订阅了此设备且本机已开启共享，立即低延迟转发（每秒最多 1 次）
+    // MARK: - Pairing & Trusted Peer Management
+
+    func allPairedPeers() -> [LanPairedPeer] {
+        pairedPeers.values.sorted { $0.pairedAt < $1.pairedAt }
+    }
+
+    func allDiscoveredPeers() -> [PeerInfo] {
+        peers.values.sorted { $0.hostName.localizedCaseInsensitiveCompare($1.hostName) == .orderedAscending }
+    }
+
+    func isPeerPaired(_ peerId: String) -> Bool {
+        pairedPeers[peerId] != nil
+    }
+
+    /// 发起一次性 6 位配对码（有效期 180 秒，最多 5 次输错自动作废），供另一台同局域网 Mac 输入以协商长期共享密钥。
+    @discardableResult
+    func startHostingPairingCode() -> String {
+        pairingHostTimer?.invalidate()
+        let code = LanPairingCrypto.generateSixDigitCode()
+        let expiresAt = Date().addingTimeInterval(Self.pairingCodeTTLSeconds)
+        activePairingCode = code
+        activePairingExpiresAt = expiresAt
+        activePairingFailedAttempts = 0
+        syncServiceLifecycle()
+        refreshPublishedTXTIfNeeded()
+        onPairingStateChanged?(code, expiresAt)
+        DebugTrace.shared.log("LAN_NET", "pair_host_started ttl=\(Int(Self.pairingCodeTTLSeconds))s")
+
+        pairingHostTimer = Timer.scheduledTimer(withTimeInterval: Self.pairingCodeTTLSeconds, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.cancelHostingPairingCode()
+            }
+        }
+        return code
+    }
+
+    func cancelHostingPairingCode() {
+        pairingHostTimer?.invalidate()
+        pairingHostTimer = nil
+        let hadCode = (activePairingCode != nil)
+        activePairingCode = nil
+        activePairingExpiresAt = nil
+        activePairingFailedAttempts = 0
+        if hadCode {
+            refreshPublishedTXTIfNeeded()
+            onPairingStateChanged?(nil, nil)
+            syncServiceLifecycle()
+            DebugTrace.shared.log("LAN_NET", "pair_host_stopped")
+        }
+    }
+
+    func cancelOutgoingPairing() {
+        guard let session = activeOutgoingPairing else { return }
+        activeOutgoingPairing = nil
+        finishOutgoingPairing(session, result: .failure(.cancelled))
+    }
+
+    /// 使用对方显示的 6 位配对码发起 X25519 + HKDF 双向验证配对。
+    func pairWithPeer(peerId: String, code rawCode: String, completion: @escaping (PairingResult) -> Void) {
+        let code = LanPairingCrypto.normalizeCode(rawCode)
+        guard code.count == 6 else {
+            completion(.failure(.invalidCode))
+            return
+        }
+        guard let peer = peers[peerId] else {
+            completion(.failure(.peerNotFound))
+            return
+        }
+        if let prev = activeOutgoingPairing {
+            activeOutgoingPairing = nil
+            finishOutgoingPairing(prev, result: .failure(.cancelled))
+        }
+
+        let conn = NWConnection(to: peer.endpoint, using: Self.makeKeepaliveTCPParameters())
+        let session = OutgoingPairingSession(peer: peer, code: code, connection: conn, completion: completion)
+        activeOutgoingPairing = session
+        let sessionId = ObjectIdentifier(session)
+
+        session.timeoutTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let cur = self.activeOutgoingPairing, ObjectIdentifier(cur) == sessionId else { return }
+                self.activeOutgoingPairing = nil
+                self.finishOutgoingPairing(cur, result: .failure(.connectionFailed))
+            }
+        }
+
+        conn.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self, let cur = self.activeOutgoingPairing, ObjectIdentifier(cur) == sessionId else { return }
+                switch state {
+                case .ready:
+                    let req: [String: Any] = [
+                        "type": "pair_req",
+                        "v": 3,
+                        "id": self.instanceId,
+                        "h": self.localHostName,
+                        "pub": cur.joinerPriv.publicKey.rawRepresentation.base64EncodedString(),
+                        "nonce": cur.joinerNonce.base64EncodedString()
+                    ]
+                    self.sendJSON(req, over: cur.connection)
+                    self.receiveOutgoingPairing(session: cur, sessionId: sessionId)
+                case .waiting, .failed, .cancelled:
+                    self.activeOutgoingPairing = nil
+                    self.finishOutgoingPairing(cur, result: .failure(.connectionFailed))
+                default:
+                    break
+                }
+            }
+        }
+        conn.start(queue: .main)
+    }
+
+    func unpairPeer(peerId: String) {
+        guard pairedPeers.removeValue(forKey: peerId) != nil else { return }
+        _ = pairingStore.saveAll(pairedPeers)
+        if let out = outgoingSubscriptions.removeValue(forKey: peerId) {
+            out.connection.cancel()
+        }
+        retryTimers[peerId]?.invalidate()
+        retryTimers.removeValue(forKey: peerId)
+        for (subId, sub) in Array(incomingSubscribers) where sub.peerId == peerId {
+            sub.connection.cancel()
+            incomingSubscribers.removeValue(forKey: subId)
+        }
+        loggedRelayConnectedPeers.remove(peerId)
+        onPairedPeersChanged?(allPairedPeers())
+        recomputeConflictsAndRelay()
+        DebugTrace.shared.log("LAN_NET", "peer_unpaired peerId=\(peerId)")
+    }
+
+    private func finishOutgoingPairing(_ session: OutgoingPairingSession, result: PairingResult) {
+        guard !session.completed else { return }
+        session.completed = true
+        session.timeoutTimer?.invalidate()
+        session.timeoutTimer = nil
+        session.connection.cancel()
+        session.completion(result)
+    }
+
+    private func receiveOutgoingPairing(session: OutgoingPairingSession, sessionId: ObjectIdentifier) {
+        session.connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
+            MainActor.assumeIsolated {
+                guard let self, let cur = self.activeOutgoingPairing, ObjectIdentifier(cur) == sessionId else { return }
+                if let data, !data.isEmpty {
+                    cur.buffer.append(data)
+                    if cur.buffer.count > 8192 {
+                        self.activeOutgoingPairing = nil
+                        self.finishOutgoingPairing(cur, result: .failure(.connectionFailed))
+                        return
+                    }
+                    self.drainOutgoingPairingLines(session: cur, sessionId: sessionId)
+                }
+                guard let stillCur = self.activeOutgoingPairing, ObjectIdentifier(stillCur) == sessionId else { return }
+                if isComplete || error != nil {
+                    self.activeOutgoingPairing = nil
+                    self.finishOutgoingPairing(stillCur, result: .failure(.connectionFailed))
+                } else {
+                    self.receiveOutgoingPairing(session: stillCur, sessionId: sessionId)
+                }
+            }
+        }
+    }
+
+    private func drainOutgoingPairingLines(session: OutgoingPairingSession, sessionId: ObjectIdentifier) {
+        while let nl = session.buffer.firstIndex(of: 0x0A) {
+            let line = session.buffer.prefix(upTo: nl)
+            session.buffer.removeSubrange(...nl)
+            guard !line.isEmpty,
+                  let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let type = obj["type"] as? String else { continue }
+
+            if type == "auth_challenge" {
+                continue
+            } else if type == "pair_err" {
+                let reason = (obj["reason"] as? String) ?? ""
+                let err: PairingError = (reason == "not_hosting") ? .notHosting : .invalidCode
+                activeOutgoingPairing = nil
+                finishOutgoingPairing(session, result: .failure(err))
+                return
+            } else if type == "pair_challenge" {
+                guard let hostId = obj["id"] as? String, hostId == session.peer.id,
+                      let hostPubB64 = obj["pub"] as? String,
+                      let hostPubData = Data(base64Encoded: hostPubB64),
+                      let hostPubKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: hostPubData),
+                      let hostNonceB64 = obj["nonce"] as? String,
+                      let hostNonce = Data(base64Encoded: hostNonceB64), hostNonce.count == 16,
+                      let proofB64 = obj["proof"] as? String,
+                      let hostProof = Data(base64Encoded: proofB64),
+                      let shared = try? session.joinerPriv.sharedSecretFromKeyAgreement(with: hostPubKey) else {
+                    activeOutgoingPairing = nil
+                    finishOutgoingPairing(session, result: .failure(.connectionFailed))
+                    return
+                }
+                if let h = obj["h"] as? String, !h.isEmpty {
+                    session.resolvedHostName = h
+                }
+                let derived = LanPairingCrypto.derivePairingKeys(
+                    sharedSecret: shared,
+                    pairingCode: session.code,
+                    joinerNonce: session.joinerNonce,
+                    hostNonce: hostNonce
+                )
+                let joinerPubData = session.joinerPriv.publicKey.rawRepresentation
+                guard LanPairingCrypto.verifyPairingProof(
+                    hostProof,
+                    role: "host",
+                    hostId: hostId,
+                    joinerId: instanceId,
+                    hostPublicKey: hostPubData,
+                    joinerPublicKey: joinerPubData,
+                    confirmKey: derived.confirmKey
+                ) else {
+                    activeOutgoingPairing = nil
+                    finishOutgoingPairing(session, result: .failure(.invalidCode))
+                    return
+                }
+                session.pendingLongTermKey = derived.longTermKeyData
+                let joinerProof = LanPairingCrypto.computePairingProof(
+                    role: "joiner",
+                    hostId: hostId,
+                    joinerId: instanceId,
+                    hostPublicKey: hostPubData,
+                    joinerPublicKey: joinerPubData,
+                    confirmKey: derived.confirmKey
+                )
+                sendJSON(["type": "pair_confirm", "proof": joinerProof.base64EncodedString()], over: session.connection)
+            } else if type == "pair_ok" {
+                guard let keyData = session.pendingLongTermKey, keyData.count == 32 else {
+                    activeOutgoingPairing = nil
+                    finishOutgoingPairing(session, result: .failure(.connectionFailed))
+                    return
+                }
+                let peerHost = (obj["h"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? session.resolvedHostName
+                let paired = LanPairedPeer(
+                    id: session.peer.id,
+                    hostName: peerHost,
+                    sharedKeyBase64: keyData.base64EncodedString(),
+                    pairedAt: Date()
+                )
+                pairedPeers[paired.id] = paired
+                _ = pairingStore.saveAll(pairedPeers)
+                activeOutgoingPairing = nil
+                finishOutgoingPairing(session, result: .success(hostName: peerHost))
+                onPairedPeersChanged?(allPairedPeers())
+                onDiagnosticEvent?("log.lan.paired_success", [peerHost], false)
+                recomputeConflictsAndRelay()
+                DebugTrace.shared.log("LAN_NET", "pair_client_completed peer=\(peerHost) peerId=\(paired.id)")
+                return
+            }
+        }
+    }
+
+    /// 本地真实 BLE 收到新信号时调用：若有已配对同桌对端订阅了此设备且本机已开启共享，立即以 HMAC 认证帧转发（每秒最多 1 次）
     func publishLocalRSSI(fingerprint: String, rssi: Int) {
         let now = Date()
         latestLocalRSSI[fingerprint] = (rssi, now)
@@ -456,68 +824,59 @@ final class MacLanCoordinator {
         if let lastSent = lastRelaySendAt[fingerprint], now.timeIntervalSince(lastSent) < 0.9 {
             return
         }
-        let matching = incomingSubscribers.values.filter { $0.subscribedKeys.contains(fingerprint) }
+        let matching = incomingSubscribers.values.filter { $0.isAuthenticated && $0.subscribedKeys.contains(fingerprint) }
         guard !matching.isEmpty else { return }
         lastRelaySendAt[fingerprint] = now
 
-        let payload = "{\"type\":\"rssi\",\"fp\":\"\(fingerprint)\",\"rssi\":\(rssi)}\n"
-        guard let data = payload.data(using: .utf8) else { return }
         for sub in matching {
-            sub.connection.send(content: data, completion: .idempotent)
+            sendSignedServerFrame(to: sub, type: "rssi", fp: fingerprint, rssi: rssi)
         }
     }
 
-    /// 本机真实 BLE 长时间静默或链路断开时通知订阅者，确保同桌另一台 Mac 同样按时锁屏
+    /// 本机真实 BLE 长时间静默或链路断开时通知已配对订阅者，确保同桌另一台 Mac 同样按时锁屏
     func publishLocalKeyLost(fingerprint: String) {
         latestLocalRSSI.removeValue(forKey: fingerprint)
         guard discoveryEnabled, relayEnabled, !incomingSubscribers.isEmpty else { return }
-        let matching = incomingSubscribers.values.filter { $0.subscribedKeys.contains(fingerprint) }
+        let matching = incomingSubscribers.values.filter { $0.isAuthenticated && $0.subscribedKeys.contains(fingerprint) }
         guard !matching.isEmpty else { return }
 
-        let payload = "{\"type\":\"lost\",\"fp\":\"\(fingerprint)\"}\n"
-        guard let data = payload.data(using: .utf8) else { return }
         DebugTrace.shared.log("LAN_NET", "send_lost fp=\(fingerprint) subs=\(matching.count)")
         for sub in matching {
-            sub.connection.send(content: data, completion: .idempotent)
+            sendSignedServerFrame(to: sub, type: "lost", fp: fingerprint)
         }
     }
 
-    /// 主机信号持续变弱时主动让贤：通知已订阅的同局域网对端立刻尝试就近接管蓝牙
+    /// 主机信号持续变弱时主动让贤：通知已配对订阅端立刻尝试就近接管蓝牙
     func publishLocalKeyYield(fingerprint: String) {
         guard discoveryEnabled, relayEnabled, !incomingSubscribers.isEmpty else { return }
-        let matching = incomingSubscribers.values.filter { $0.subscribedKeys.contains(fingerprint) }
+        let matching = incomingSubscribers.values.filter { $0.isAuthenticated && $0.subscribedKeys.contains(fingerprint) }
         guard !matching.isEmpty else { return }
 
-        let payload = "{\"type\":\"yield\",\"fp\":\"\(fingerprint)\"}\n"
-        guard let data = payload.data(using: .utf8) else { return }
         DebugTrace.shared.log("LAN_NET", "send_yield fp=\(fingerprint) subs=\(matching.count)")
         for sub in matching {
-            sub.connection.send(content: data, completion: .idempotent)
+            sendSignedServerFrame(to: sub, type: "yield", fp: fingerprint)
         }
     }
 
-    /// 锁屏待解锁端请求持主对端礼貌松手 3.5 秒以便自测真实距离（向下兼容旧版，旧版收到未知 type 会安全忽略）
+    /// 锁屏待解锁端向已配对持主对端请求礼貌松手 3.5 秒以便自测真实距离
     func requestPeerBLEProbe(fingerprint: String, toPeerId peerId: String) {
         guard discoveryEnabled, relayEnabled,
               let sub = outgoingSubscriptions[peerId],
-              sub.isReady else { return }
-        let payload = "{\"type\":\"probe\",\"fp\":\"\(fingerprint)\"}\n"
-        guard let data = payload.data(using: .utf8) else { return }
+              sub.isReady, sub.isAuthenticated else { return }
         DebugTrace.shared.log("LAN_NET", "send_probe fp=\(fingerprint) peer=\(sub.peerHostName) peerId=\(peerId)")
-        sub.connection.send(content: data, completion: .idempotent)
+        sendSignedClientFrame(to: sub, type: "probe", fp: fingerprint)
     }
 
-    /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向同局域网共享对端请求立即回传最新缓存信号，若 TCP 未就绪/心跳已超时则立刻重建连接
+    /// 收到锁屏键鼠唤醒但本机暂无新鲜信号时调用：主动向已配对同局域网共享对端请求立即回传最新缓存信号
     func requestImmediateRefresh() {
         guard discoveryEnabled, relayEnabled else { return }
         let now = Date()
-        let pingData = Data("{\"type\":\"ping\"}\n".utf8)
         var needRecompute = false
 
         for (peerId, sub) in Array(outgoingSubscriptions) {
             let pingTimedOut = sub.pendingPingSentAt.map { now.timeIntervalSince($0) >= 4.0 } ?? false
-            if !sub.isReady || pingTimedOut {
-                if !sub.isReady {
+            if !sub.isReady || !sub.isAuthenticated || pingTimedOut {
+                if !sub.isReady || !sub.isAuthenticated {
                     DebugTrace.shared.log(
                         "LAN_NET",
                         "prepare_timeout src=refresh peer=\(sub.peerHostName) peerId=\(peerId) age=\(String(format: "%.1f", now.timeIntervalSince(sub.createdAt)))s"
@@ -534,21 +893,21 @@ final class MacLanCoordinator {
                 retryTimers.removeValue(forKey: peerId)
                 needRecompute = true
             } else {
-                if peers[peerId]?.protocolVersion ?? 1 >= 2, sub.pendingPingSentAt == nil {
+                if sub.pendingPingSentAt == nil {
                     sub.pendingPingSentAt = now
                 }
                 DebugTrace.shared.logThrottled(
                     key: "lan_net.ping_sent.refresh.\(peerId)",
                     minInterval: 2.0,
                     category: "LAN_NET",
-                    "ping_sent src=refresh peer=\(sub.peerHostName) peerId=\(peerId) proto=v\(peers[peerId]?.protocolVersion ?? 1)"
+                    "ping_sent src=refresh peer=\(sub.peerHostName) peerId=\(peerId) proto=v3"
                 )
-                sub.connection.send(content: pingData, completion: .idempotent)
+                sendSignedClientFrame(to: sub, type: "ping")
             }
         }
-        // 若存在应共享但尚未建连的对端（例如刚退避等待中），立刻取消退避并拉起连接
+        // 若存在已配对应共享但尚未建连的对端，立刻取消退避并拉起连接
         let localFPs = Set(localKeys.map { $0.fingerprint })
-        for peer in peers.values where peer.relayEnabled && !localFPs.isDisjoint(with: peer.boundKeys) {
+        for peer in peers.values where peer.relayEnabled && isPeerPaired(peer.id) && !localFPs.isDisjoint(with: peer.boundKeys) {
             if outgoingSubscriptions[peer.id] == nil {
                 retryTimers[peer.id]?.invalidate()
                 retryTimers.removeValue(forKey: peer.id)
@@ -560,18 +919,16 @@ final class MacLanCoordinator {
         }
     }
 
-    /// 定期巡检：清理卡在 `.preparing/.waiting` 超过 6 秒的连接；对已就绪连接先发轻量 `ping`/`pong` 心跳确认，仅在心跳真正超时后再重建，避免蓝牙短暂静默误杀正常 TCP
+    /// 定期巡检：清理卡在 `.preparing/.waiting` 或未完成认证超过 6 秒的连接；对已认证连接按需发加密 `ping`/`pong` 心跳确认
     func checkConnectionHealth(now: Date = Date()) {
         guard discoveryEnabled, relayEnabled else { return }
-        let pingData = Data("{\"type\":\"ping\"}\n".utf8)
         var needRecompute = false
 
         for (peerId, sub) in Array(outgoingSubscriptions) {
             let peer = peers[peerId]
             let peerHolding = peer?.connectedKeys.isEmpty == false
-            let supportsPong = (peer?.protocolVersion ?? 1) >= 2
 
-            if !sub.isReady {
+            if !sub.isReady || !sub.isAuthenticated {
                 if now.timeIntervalSince(sub.createdAt) > 6.0 {
                     DebugTrace.shared.log(
                         "LAN_NET",
@@ -586,36 +943,11 @@ final class MacLanCoordinator {
                 continue
             }
 
-            if supportsPong {
-                if let pingSentAt = sub.pendingPingSentAt {
-                    if now.timeIntervalSince(pingSentAt) >= 5.0 {
-                        DebugTrace.shared.log(
-                            "LAN_NET",
-                            "ping_timeout src=health peer=\(sub.peerHostName) peerId=\(peerId) wait=\(String(format: "%.1f", now.timeIntervalSince(pingSentAt)))s"
-                        )
-                        sub.connection.cancel()
-                        outgoingSubscriptions.removeValue(forKey: peerId)
-                        retryTimers[peerId]?.invalidate()
-                        retryTimers.removeValue(forKey: peerId)
-                        needRecompute = true
-                    }
-                } else {
-                    let probeAfter: TimeInterval = peerHolding ? 12.0 : 45.0
-                    if now.timeIntervalSince(sub.lastDataReceivedAt) >= probeAfter {
-                        sub.pendingPingSentAt = now
-                        DebugTrace.shared.log(
-                            "LAN_NET",
-                            "ping_sent src=health peer=\(sub.peerHostName) peerId=\(peerId) idle=\(String(format: "%.1f", now.timeIntervalSince(sub.lastDataReceivedAt)))s holding=\(peerHolding)"
-                        )
-                        sub.connection.send(content: pingData, completion: .idempotent)
-                    }
-                }
-            } else {
-                // 兼容旧版（v1，不回 pong）对端：留足高于 12 秒 activeFPs 窗口 + Bonjour 传播延迟的宽限，不误杀静默连接
-                if peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 20.0 {
+            if let pingSentAt = sub.pendingPingSentAt {
+                if now.timeIntervalSince(pingSentAt) >= 5.0 {
                     DebugTrace.shared.log(
                         "LAN_NET",
-                        "v1_stale_timeout peer=\(sub.peerHostName) peerId=\(peerId) idle=\(String(format: "%.1f", now.timeIntervalSince(sub.lastDataReceivedAt)))s"
+                        "ping_timeout src=health peer=\(sub.peerHostName) peerId=\(peerId) wait=\(String(format: "%.1f", now.timeIntervalSince(pingSentAt)))s"
                     )
                     sub.connection.cancel()
                     outgoingSubscriptions.removeValue(forKey: peerId)
@@ -623,11 +955,21 @@ final class MacLanCoordinator {
                     retryTimers.removeValue(forKey: peerId)
                     needRecompute = true
                 }
+            } else {
+                let probeAfter: TimeInterval = peerHolding ? 12.0 : 45.0
+                if now.timeIntervalSince(sub.lastDataReceivedAt) >= probeAfter {
+                    sub.pendingPingSentAt = now
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "ping_sent src=health peer=\(sub.peerHostName) peerId=\(peerId) idle=\(String(format: "%.1f", now.timeIntervalSince(sub.lastDataReceivedAt)))s holding=\(peerHolding)"
+                    )
+                    sendSignedClientFrame(to: sub, type: "ping")
+                }
             }
         }
 
         let localFPs = Set(localKeys.map { $0.fingerprint })
-        for peer in peers.values where peer.relayEnabled && !localFPs.isDisjoint(with: peer.boundKeys) {
+        for peer in peers.values where peer.relayEnabled && isPeerPaired(peer.id) && !localFPs.isDisjoint(with: peer.boundKeys) {
             if outgoingSubscriptions[peer.id] == nil && retryTimers[peer.id] == nil {
                 needRecompute = true
             }
@@ -639,6 +981,15 @@ final class MacLanCoordinator {
 
     func stop(resetLogDedup: Bool = true) {
         tearDownAllRelayConnections(resetLogDedup: resetLogDedup)
+        cancelOutgoingPairing()
+        pairingHostTimer?.invalidate()
+        pairingHostTimer = nil
+        if activePairingCode != nil {
+            activePairingCode = nil
+            activePairingExpiresAt = nil
+            activePairingFailedAttempts = 0
+            onPairingStateChanged?(nil, nil)
+        }
         listenerRetryTimer?.invalidate()
         listenerRetryTimer = nil
         browserRetryTimer?.invalidate()
@@ -649,7 +1000,11 @@ final class MacLanCoordinator {
         browser = nil
         listener?.cancel()
         listener = nil
+        let hadPeers = !peers.isEmpty
         peers.removeAll()
+        if hadPeers {
+            onDiscoveredPeersChanged?([])
+        }
         if resetLogDedup {
             loggedConflictSignatures.removeAll()
             loggedRelayConnectedPeers.removeAll()
@@ -667,8 +1022,12 @@ final class MacLanCoordinator {
 
     // MARK: - Bonjour Lifecycle
 
+    private var shouldRunBonjourServices: Bool {
+        discoveryEnabled && (!localKeys.isEmpty || relayEnabled || activePairingCode != nil)
+    }
+
     private func syncServiceLifecycle() {
-        guard discoveryEnabled, !localKeys.isEmpty else {
+        guard shouldRunBonjourServices else {
             if listener != nil || browser != nil {
                 // 仅因切换/重绑设备临时清空 localKeys 时，保留同会话日志去重记录，避免重选同一设备重复刷出冲突与建连日志
                 stop(resetLogDedup: !discoveryEnabled)
@@ -687,15 +1046,17 @@ final class MacLanCoordinator {
         let boundStr = localKeys.map { $0.fingerprint }.sorted().joined(separator: ",")
         let activeStr = activeLocalFingerprints.sorted().joined(separator: ",")
         let relayFlag = relayEnabled ? "1" : "0"
-        let sig = "\(boundStr)|\(activeStr)|\(relayFlag)"
+        let pairFlag = (activePairingCode != nil) ? "1" : "0"
+        let sig = "\(boundStr)|\(activeStr)|\(relayFlag)|\(pairFlag)"
 
         var txt = NWTXTRecord()
-        txt["v"] = "2"
+        txt["v"] = "3"
         txt["id"] = instanceId
         txt["h"] = localHostName
         txt["k"] = boundStr
         txt["c"] = activeStr
         txt["r"] = relayFlag
+        txt["p"] = pairFlag
         return (txt, sig)
     }
 
@@ -795,7 +1156,7 @@ final class MacLanCoordinator {
     }
 
     private func scheduleBonjourRecovery(isListener: Bool) {
-        guard discoveryEnabled, !localKeys.isEmpty else { return }
+        guard shouldRunBonjourServices else { return }
         if isListener {
             listenerRetryTimer?.invalidate()
             let idx = min(listenerRetryAttempt, Self.bonjourRetryDelays.count - 1)
@@ -806,7 +1167,7 @@ final class MacLanCoordinator {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.listenerRetryTimer = nil
-                    if self.discoveryEnabled && !self.localKeys.isEmpty && self.listener == nil {
+                    if self.shouldRunBonjourServices && self.listener == nil {
                         self.startListener()
                     }
                 }
@@ -821,7 +1182,7 @@ final class MacLanCoordinator {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.browserRetryTimer = nil
-                    if self.discoveryEnabled && !self.localKeys.isEmpty && self.browser == nil {
+                    if self.shouldRunBonjourServices && self.browser == nil {
                         self.startBrowser()
                     }
                 }
@@ -840,6 +1201,7 @@ final class MacLanCoordinator {
             let bound = Self.parseCSVSet(txt["k"])
             let connected = Self.parseCSVSet(txt["c"])
             let peerRelay = (txt["r"] == "1")
+            let peerHostingPairing = (txt["p"] == "1")
             let protoVer = txt["v"].flatMap { Int($0) } ?? 1
 
             nextPeers[peerId] = PeerInfo(
@@ -848,9 +1210,17 @@ final class MacLanCoordinator {
                 boundKeys: bound,
                 connectedKeys: connected,
                 relayEnabled: peerRelay,
+                isHostingPairing: peerHostingPairing,
                 protocolVersion: protoVer,
                 endpoint: result.endpoint
             )
+            // 若已配对对端改了电脑名，同步更新本地名称
+            if var paired = pairedPeers[peerId], paired.hostName != hostName {
+                paired.hostName = hostName
+                pairedPeers[peerId] = paired
+                _ = pairingStore.saveAll(pairedPeers)
+                onPairedPeersChanged?(allPairedPeers())
+            }
         }
 
         if nextPeers != peers {
@@ -858,16 +1228,16 @@ final class MacLanCoordinator {
                 let previousPeers = peers
                 for (peerId, peer) in nextPeers.sorted(by: { $0.key < $1.key }) {
                     if let prev = previousPeers[peerId] {
-                        if prev.connectedKeys != peer.connectedKeys || prev.relayEnabled != peer.relayEnabled {
+                        if prev.connectedKeys != peer.connectedKeys || prev.relayEnabled != peer.relayEnabled || prev.isHostingPairing != peer.isHostingPairing {
                             DebugTrace.shared.log(
                                 "LAN_NET",
-                                "peer_updated host=\(peer.hostName) peerId=\(peer.id) proto=v\(peer.protocolVersion) relay=\(peer.relayEnabled) bound=[\(peer.boundKeys.sorted().joined(separator: ","))] connected=[\(peer.connectedKeys.sorted().joined(separator: ","))]"
+                                "peer_updated host=\(peer.hostName) peerId=\(peer.id) proto=v\(peer.protocolVersion) relay=\(peer.relayEnabled) pairHost=\(peer.isHostingPairing) paired=\(isPeerPaired(peer.id)) bound=[\(peer.boundKeys.sorted().joined(separator: ","))] connected=[\(peer.connectedKeys.sorted().joined(separator: ","))]"
                             )
                         }
                     } else {
                         DebugTrace.shared.log(
                             "LAN_NET",
-                            "peer_discovered host=\(peer.hostName) peerId=\(peer.id) proto=v\(peer.protocolVersion) relay=\(peer.relayEnabled) bound=[\(peer.boundKeys.sorted().joined(separator: ","))] connected=[\(peer.connectedKeys.sorted().joined(separator: ","))]"
+                            "peer_discovered host=\(peer.hostName) peerId=\(peer.id) proto=v\(peer.protocolVersion) relay=\(peer.relayEnabled) pairHost=\(peer.isHostingPairing) paired=\(isPeerPaired(peer.id)) bound=[\(peer.boundKeys.sorted().joined(separator: ","))] connected=[\(peer.connectedKeys.sorted().joined(separator: ","))]"
                         )
                     }
                 }
@@ -879,6 +1249,7 @@ final class MacLanCoordinator {
                 }
             }
             peers = nextPeers
+            onDiscoveredPeersChanged?(allDiscoveredPeers())
             let hostNames = Set(nextPeers.values.map { $0.hostName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
             if hostNames != lastPeerHostNames {
                 lastPeerHostNames = hostNames
@@ -902,21 +1273,24 @@ final class MacLanCoordinator {
             let matchedNames = overlap.sorted().compactMap { localByFP[$0]?.first?.name }
             let peerActiveOverlap = overlap.intersection(peer.connectedKeys)
             let peerHolding = !peerActiveOverlap.isEmpty
+            let paired = isPeerPaired(peer.id)
 
-            // 只要双方均已开启同局域网信号共享且绑定同一设备，即预先保持轻量长连接待命（空闲 0 流量），
-            // 避免蓝牙在两台 Mac 间切换时临时建连慢 10+ 秒撞上 15 秒离桌锁屏线导致“误锁后秒解”
-            let shouldSubscribe = relayEnabled && peer.relayEnabled
+            // 严格安全策略：仅当双方已开启同桌共享且「已完成一次性 6 位配对码配对」时，才建立 HMAC 认证信号连接；
+            // 未配对设备即使在同 Wi-Fi 下绑定了同名设备，也绝不自动接入信号中继，防止公司网络伪造与同事同名串台。
+            let shouldSubscribe = relayEnabled && peer.relayEnabled && paired
             if shouldSubscribe {
                 desiredSubscriptions[peer.id] = (peer, overlap)
             }
 
-            let isRelaying = shouldSubscribe && peerHolding && (outgoingSubscriptions[peer.id]?.isReady == true)
+            let isAuthedReady = (outgoingSubscriptions[peer.id]?.isReady == true && outgoingSubscriptions[peer.id]?.isAuthenticated == true)
+            let isRelaying = shouldSubscribe && peerHolding && isAuthedReady
             let notice = ConflictNotice(
                 peerId: peer.id,
                 peerHostName: peer.hostName,
                 deviceNames: matchedNames,
                 peerHoldingActiveBLE: peerHolding,
                 peerRelayEnabled: peer.relayEnabled,
+                isPaired: paired,
                 isActivelyRelaying: isRelaying
             )
             notices.append(notice)
@@ -932,18 +1306,20 @@ final class MacLanCoordinator {
             }
         }
 
-        // 同步按需 TCP 订阅（只连真正需要且双方同意协作的对端）
+        // 同步按需加密认证 TCP 订阅（只连已配对且双方同意协作的对端）
         syncOutgoingSubscriptions(desired: desiredSubscriptions)
 
         // 刷新最新的 isActivelyRelaying 状态
         let finalized = notices.map { n in
-            ConflictNotice(
+            let isAuthedReady = (outgoingSubscriptions[n.peerId]?.isReady == true && outgoingSubscriptions[n.peerId]?.isAuthenticated == true)
+            return ConflictNotice(
                 peerId: n.peerId,
                 peerHostName: n.peerHostName,
                 deviceNames: n.deviceNames,
                 peerHoldingActiveBLE: n.peerHoldingActiveBLE,
                 peerRelayEnabled: n.peerRelayEnabled,
-                isActivelyRelaying: desiredSubscriptions[n.peerId] != nil && n.peerHoldingActiveBLE && (outgoingSubscriptions[n.peerId]?.isReady == true)
+                isPaired: n.isPaired,
+                isActivelyRelaying: desiredSubscriptions[n.peerId] != nil && n.peerHoldingActiveBLE && isAuthedReady
             )
         }
 
@@ -953,15 +1329,15 @@ final class MacLanCoordinator {
         }
     }
 
-    // MARK: - Relay Server (Outgoing Signals to Same-Desk Peers)
+    // MARK: - Relay Server (Outgoing Signals to Paired Same-Desk Peers)
 
     private func handleIncomingConnection(_ connection: NWConnection) {
-        guard discoveryEnabled, relayEnabled else {
+        guard discoveryEnabled, (relayEnabled || activePairingCode != nil) else {
             connection.cancel()
             return
         }
-        // 仅允许最多 4 个局域网同桌订阅端，避免异常连接堆积
-        guard incomingSubscribers.count < 4 else {
+        // 入站连接总上限 8（含短暂配对握手），已认证活跃订阅上限 4
+        guard incomingSubscribers.count < 8 else {
             connection.cancel()
             return
         }
@@ -975,6 +1351,13 @@ final class MacLanCoordinator {
                 guard let self, let sub = self.incomingSubscribers[subId] else { return }
                 switch state {
                 case .ready:
+                    // 先下发随机 16 字节挑战 Nonce；常规订阅端据此完成 HMAC 双向认证，配对端则忽略此行并直接发 pair_req
+                    self.sendJSON([
+                        "type": "auth_challenge",
+                        "v": 3,
+                        "id": self.instanceId,
+                        "nonce": sub.serverNonce.base64EncodedString()
+                    ], over: sub.connection)
                     self.receiveFromIncomingSubscriber(subId: sub.id)
                 case .failed(let error):
                     DebugTrace.shared.log(
@@ -998,12 +1381,12 @@ final class MacLanCoordinator {
 
     private func receiveFromIncomingSubscriber(subId: ObjectIdentifier) {
         guard let sub = incomingSubscribers[subId] else { return }
-        sub.connection.receive(minimumIncompleteLength: 1, maximumLength: 2048) { [weak self] data, _, isComplete, error in
+        sub.connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
             MainActor.assumeIsolated {
                 guard let self, let currentSub = self.incomingSubscribers[subId] else { return }
                 if let data, !data.isEmpty {
                     currentSub.buffer.append(data)
-                    if currentSub.buffer.count > 4096 {
+                    if currentSub.buffer.count > 8192 {
                         DebugTrace.shared.log(
                             "LAN_NET",
                             "server_sub_closed peerId=\(currentSub.peerId.isEmpty ? "unknown" : currentSub.peerId) reason=buffer_overflow"
@@ -1014,6 +1397,7 @@ final class MacLanCoordinator {
                     }
                     self.drainIncomingLines(for: currentSub)
                 }
+                guard self.incomingSubscribers[subId] != nil else { return }
                 if isComplete || error != nil {
                     DebugTrace.shared.log(
                         "LAN_NET",
@@ -1021,7 +1405,7 @@ final class MacLanCoordinator {
                     )
                     currentSub.connection.cancel()
                     self.incomingSubscribers.removeValue(forKey: subId)
-                } else if self.relayEnabled {
+                } else if self.relayEnabled || self.activePairingCode != nil {
                     self.receiveFromIncomingSubscriber(subId: subId)
                 } else {
                     DebugTrace.shared.log(
@@ -1035,22 +1419,46 @@ final class MacLanCoordinator {
         }
     }
 
-    /// 入站订阅一阶段校验（无协议变更）：
-    /// 仅允许 Bonjour 已发现、同样启用了中继、且 `boundKeys` 与本机存在交集的对端订阅交集内的指纹集合。
-    static func validatedIncomingSubscriptionKeys(
+    /// 入站订阅认证校验（纯函数，便于单测锁定安全边界）：
+    /// 仅允许已配对对端（`pairedPeers[peerId]` 存在合法 256-bit 长期密钥）、HMAC 签名有效且订阅指纹与本机有交集时放行。
+    static func validatedAuthenticatedSubscription(
         peerId: String,
         requestedKeys: [String],
+        clientNonceBase64: String,
+        macBase64: String,
+        serverId: String,
+        serverNonce: Data,
         localKeys: Set<String>,
-        knownPeers: [String: PeerInfo]
-    ) -> Set<String>? {
+        pairedPeers: [String: LanPairedPeer]
+    ) -> (allowedKeys: Set<String>, sessionKey: SymmetricKey)? {
         guard !peerId.isEmpty,
-              let peer = knownPeers[peerId],
-              peer.relayEnabled else {
+              let paired = pairedPeers[peerId],
+              let longTermKey = paired.symmetricKey,
+              let clientNonce = Data(base64Encoded: clientNonceBase64),
+              clientNonce.count == 16 else {
             return nil
         }
-        let sharedKeys = localKeys.intersection(peer.boundKeys)
-        let allowed = Set(requestedKeys).intersection(sharedKeys)
-        return allowed.isEmpty ? nil : allowed
+        let sortedReq = Array(Set(requestedKeys)).sorted()
+        guard !sortedReq.isEmpty else { return nil }
+        let sessionKey = LanPairingCrypto.deriveSessionKey(
+            longTermKey: longTermKey,
+            serverNonce: serverNonce,
+            clientNonce: clientNonce,
+            serverId: serverId,
+            clientId: peerId
+        )
+        guard LanPairingCrypto.verifySubscribeMAC(
+            macBase64,
+            sessionKey: sessionKey,
+            clientId: peerId,
+            serverId: serverId,
+            sortedKeys: sortedReq
+        ) else {
+            return nil
+        }
+        let allowed = Set(sortedReq).intersection(localKeys)
+        guard !allowed.isEmpty else { return nil }
+        return (allowed, sessionKey)
     }
 
     private func drainIncomingLines(for sub: IncomingSubscriber) {
@@ -1061,70 +1469,293 @@ final class MacLanCoordinator {
                   let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let type = obj["type"] as? String else { continue }
 
-            if type == "sub", let reqKeys = obj["keys"] as? [String] {
+            // 1. 一次性 6 位配对码握手（X25519 + 双向 HMAC 确认）
+            if type == "pair_req" {
+                handleIncomingPairRequest(obj, for: sub)
+                if incomingSubscribers[sub.id] == nil { return }
+                continue
+            } else if type == "pair_confirm" {
+                handleIncomingPairConfirm(obj, for: sub)
+                if incomingSubscribers[sub.id] == nil { return }
+                continue
+            }
+
+            // 2. 日常信号共享订阅（强制已配对 + HMAC 双向挑战认证）
+            if type == "sub" {
+                guard relayEnabled,
+                      let reqKeys = obj["keys"] as? [String],
+                      let cnonceB64 = obj["cnonce"] as? String,
+                      let macB64 = obj["mac"] as? String else {
+                    DebugTrace.shared.log("LAN_NET", "server_sub_rejected reason=missing_auth_fields")
+                    sub.connection.cancel()
+                    incomingSubscribers.removeValue(forKey: sub.id)
+                    return
+                }
                 let peerId = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let localFPs = Set(localKeys.map { $0.fingerprint })
-                guard let allowed = Self.validatedIncomingSubscriptionKeys(
+                guard let verified = Self.validatedAuthenticatedSubscription(
                     peerId: peerId,
                     requestedKeys: reqKeys,
+                    clientNonceBase64: cnonceB64,
+                    macBase64: macB64,
+                    serverId: instanceId,
+                    serverNonce: sub.serverNonce,
                     localKeys: localFPs,
-                    knownPeers: peers
+                    pairedPeers: pairedPeers
                 ) else {
                     DebugTrace.shared.log(
                         "LAN_NET",
-                        "server_sub_rejected peerId=\(peerId.isEmpty ? "unknown" : peerId) known=\(peers[peerId] != nil) reqKeys=\(reqKeys.count)"
+                        "server_sub_rejected peerId=\(peerId.isEmpty ? "unknown" : peerId) paired=\(pairedPeers[peerId] != nil) reqKeys=\(reqKeys.count)"
                     )
                     sub.connection.cancel()
                     incomingSubscribers.removeValue(forKey: sub.id)
                     return
                 }
-                // 每个对端仅保留 1 条活跃入站订阅：若同 peerId 存在旧连接（如对端刚重连），主动回收旧槽位防止占满 4 个上限
-                for (existingId, existingSub) in incomingSubscribers where existingId != sub.id && existingSub.peerId == peerId {
+                // 每个已配对对端仅保留 1 条活跃入站订阅，回收旧连接，且活跃认证订阅上限为 4
+                for (existingId, existingSub) in Array(incomingSubscribers) where existingId != sub.id && existingSub.peerId == peerId {
                     DebugTrace.shared.log("LAN_NET", "server_sub_replaced_stale peerId=\(peerId)")
                     existingSub.connection.cancel()
                     incomingSubscribers.removeValue(forKey: existingId)
                 }
+                let authedCount = incomingSubscribers.values.filter { $0.isAuthenticated }.count
+                guard authedCount < 4 else {
+                    sub.connection.cancel()
+                    incomingSubscribers.removeValue(forKey: sub.id)
+                    return
+                }
+
                 sub.peerId = peerId
-                sub.subscribedKeys = allowed
+                sub.subscribedKeys = verified.allowedKeys
+                sub.sessionKey = verified.sessionKey
+                sub.isAuthenticated = true
+                sub.txSeq = 0
+                sub.lastRxSeq = 0
                 DebugTrace.shared.log(
                     "LAN_NET",
-                    "server_subscribed peerId=\(sub.peerId) keysCount=\(allowed.count)"
+                    "server_subscribed peerId=\(sub.peerId) keysCount=\(verified.allowedKeys.count) auth=hmac_v3"
                 )
+                sendJSON([
+                    "type": "auth_ok",
+                    "mac": LanPairingCrypto.authOKMAC(sessionKey: verified.sessionKey, serverId: instanceId, clientId: peerId)
+                ], over: sub.connection)
                 pushCachedRSSI(to: sub)
-                sendPong(to: sub)
-            } else if type == "ping", !sub.subscribedKeys.isEmpty {
+                sendSignedServerFrame(to: sub, type: "pong")
+                continue
+            }
+
+            // 3. 业务帧（ping / probe）：严格要求已完成认证、递增序号防重放且 HMAC 校验通过
+            guard sub.isAuthenticated,
+                  let key = sub.sessionKey,
+                  let seq = Self.parseUInt64(obj["seq"]),
+                  seq > sub.lastRxSeq,
+                  let mac = obj["mac"] as? String else {
+                DebugTrace.shared.log("LAN_NET", "server_frame_auth_failed peerId=\(sub.peerId.isEmpty ? "unknown" : sub.peerId) type=\(type)")
+                sub.connection.cancel()
+                incomingSubscribers.removeValue(forKey: sub.id)
+                return
+            }
+            let fp = (obj["fp"] as? String) ?? ""
+            guard LanPairingCrypto.verifyFrameMAC(
+                mac,
+                sessionKey: key,
+                direction: "c2s",
+                seq: seq,
+                type: type,
+                fp: fp,
+                rssi: nil
+            ) else {
+                DebugTrace.shared.log("LAN_NET", "server_frame_mac_mismatch peerId=\(sub.peerId) type=\(type)")
+                sub.connection.cancel()
+                incomingSubscribers.removeValue(forKey: sub.id)
+                return
+            }
+            sub.lastRxSeq = seq
+
+            if type == "ping" {
                 pushCachedRSSI(to: sub)
-                sendPong(to: sub)
-            } else if type == "probe",
-                      let fp = obj["fp"] as? String,
-                      sub.subscribedKeys.contains(fp),
-                      let peer = peers[sub.peerId] {
-                onPeerRequestedBLEProbe?(fp, peer.hostName)
+                sendSignedServerFrame(to: sub, type: "pong")
+            } else if type == "probe", sub.subscribedKeys.contains(fp) {
+                let peerHost = pairedPeers[sub.peerId]?.hostName ?? peers[sub.peerId]?.hostName ?? "Mac"
+                onPeerRequestedBLEProbe?(fp, peerHost)
             }
         }
     }
 
-    private func sendPong(to sub: IncomingSubscriber) {
-        let payload = Data("{\"type\":\"pong\"}\n".utf8)
-        sub.connection.send(content: payload, completion: .idempotent)
+    private func handleIncomingPairRequest(_ obj: [String: Any], for sub: IncomingSubscriber) {
+        guard let code = activePairingCode,
+              let expiresAt = activePairingExpiresAt,
+              Date() < expiresAt,
+              activePairingFailedAttempts < Self.maxPairingFailedAttempts else {
+            sendJSON(["type": "pair_err", "reason": "not_hosting"], over: sub.connection)
+            sub.connection.cancel()
+            incomingSubscribers.removeValue(forKey: sub.id)
+            return
+        }
+        guard let joinerId = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !joinerId.isEmpty, joinerId != instanceId,
+              let joinerPubB64 = obj["pub"] as? String,
+              let joinerPubData = Data(base64Encoded: joinerPubB64),
+              let joinerPubKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: joinerPubData),
+              let joinerNonceB64 = obj["nonce"] as? String,
+              let joinerNonce = Data(base64Encoded: joinerNonceB64), joinerNonce.count == 16 else {
+            sendJSON(["type": "pair_err", "reason": "invalid_request"], over: sub.connection)
+            sub.connection.cancel()
+            incomingSubscribers.removeValue(forKey: sub.id)
+            return
+        }
+        let rawHost = (obj["h"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let joinerHost = Self.truncateUTF8(rawHost.isEmpty ? "Mac" : rawHost, maxBytes: 36)
+
+        let hostPriv = Curve25519.KeyAgreement.PrivateKey()
+        let hostPubData = hostPriv.publicKey.rawRepresentation
+        let hostNonce = LanPairingCrypto.randomNonce()
+        guard let shared = try? hostPriv.sharedSecretFromKeyAgreement(with: joinerPubKey) else {
+            sub.connection.cancel()
+            incomingSubscribers.removeValue(forKey: sub.id)
+            return
+        }
+        let derived = LanPairingCrypto.derivePairingKeys(
+            sharedSecret: shared,
+            pairingCode: code,
+            joinerNonce: joinerNonce,
+            hostNonce: hostNonce
+        )
+        let hostProof = LanPairingCrypto.computePairingProof(
+            role: "host",
+            hostId: instanceId,
+            joinerId: joinerId,
+            hostPublicKey: hostPubData,
+            joinerPublicKey: joinerPubData,
+            confirmKey: derived.confirmKey
+        )
+        sub.pendingPairing = PendingHostPairing(
+            joinerId: joinerId,
+            joinerHost: joinerHost,
+            longTermKeyData: derived.longTermKeyData,
+            confirmKey: derived.confirmKey,
+            hostPub: hostPubData,
+            joinerPub: joinerPubData
+        )
+        sendJSON([
+            "type": "pair_challenge",
+            "id": instanceId,
+            "h": localHostName,
+            "pub": hostPubData.base64EncodedString(),
+            "nonce": hostNonce.base64EncodedString(),
+            "proof": hostProof.base64EncodedString()
+        ], over: sub.connection)
+    }
+
+    private func handleIncomingPairConfirm(_ obj: [String: Any], for sub: IncomingSubscriber) {
+        guard let pending = sub.pendingPairing,
+              let proofB64 = obj["proof"] as? String,
+              let proofData = Data(base64Encoded: proofB64) else {
+            sub.connection.cancel()
+            incomingSubscribers.removeValue(forKey: sub.id)
+            return
+        }
+        sub.pendingPairing = nil
+
+        guard LanPairingCrypto.verifyPairingProof(
+            proofData,
+            role: "joiner",
+            hostId: instanceId,
+            joinerId: pending.joinerId,
+            hostPublicKey: pending.hostPub,
+            joinerPublicKey: pending.joinerPub,
+            confirmKey: pending.confirmKey
+        ) else {
+            activePairingFailedAttempts += 1
+            DebugTrace.shared.log("LAN_NET", "pair_host_invalid_code attempts=\(activePairingFailedAttempts)")
+            sendJSON(["type": "pair_err", "reason": "invalid_code"], over: sub.connection)
+            sub.connection.cancel()
+            incomingSubscribers.removeValue(forKey: sub.id)
+            if activePairingFailedAttempts >= Self.maxPairingFailedAttempts {
+                cancelHostingPairingCode()
+            }
+            return
+        }
+
+        let paired = LanPairedPeer(
+            id: pending.joinerId,
+            hostName: pending.joinerHost,
+            sharedKeyBase64: pending.longTermKeyData.base64EncodedString(),
+            pairedAt: Date()
+        )
+        pairedPeers[paired.id] = paired
+        _ = pairingStore.saveAll(pairedPeers)
+
+        sendJSON(["type": "pair_ok", "id": instanceId, "h": localHostName], over: sub.connection)
+        // 配对完成立即销毁一次性 6 位码，并延迟 0.2s 关闭临时配对连接，确保对端完整收到 pair_ok
+        cancelHostingPairingCode()
+        let subId = sub.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            if let old = self?.incomingSubscribers.removeValue(forKey: subId) {
+                old.connection.cancel()
+            }
+        }
+        onPairedPeersChanged?(allPairedPeers())
+        onPairingCompleted?(pending.joinerHost)
+        onDiagnosticEvent?("log.lan.paired_success", [pending.joinerHost], false)
+        recomputeConflictsAndRelay()
+        DebugTrace.shared.log("LAN_NET", "pair_host_completed peer=\(pending.joinerHost) peerId=\(paired.id)")
+    }
+
+    private func sendSignedServerFrame(to sub: IncomingSubscriber, type: String, fp: String = "", rssi: Int? = nil) {
+        guard sub.isAuthenticated, let key = sub.sessionKey else { return }
+        sub.txSeq &+= 1
+        let seq = sub.txSeq
+        let mac = LanPairingCrypto.frameMAC(
+            sessionKey: key,
+            direction: "s2c",
+            seq: seq,
+            type: type,
+            fp: fp,
+            rssi: rssi
+        )
+        var obj: [String: Any] = ["type": type, "seq": seq, "mac": mac]
+        if !fp.isEmpty { obj["fp"] = fp }
+        if let rssi { obj["rssi"] = rssi }
+        sendJSON(obj, over: sub.connection)
+    }
+
+    private func sendSignedClientFrame(to sub: OutgoingSubscription, type: String, fp: String = "") {
+        guard sub.isAuthenticated, let key = sub.sessionKey else { return }
+        sub.txSeq &+= 1
+        let seq = sub.txSeq
+        let mac = LanPairingCrypto.frameMAC(
+            sessionKey: key,
+            direction: "c2s",
+            seq: seq,
+            type: type,
+            fp: fp,
+            rssi: nil
+        )
+        var obj: [String: Any] = ["type": type, "seq": seq, "mac": mac]
+        if !fp.isEmpty { obj["fp"] = fp }
+        sendJSON(obj, over: sub.connection)
+    }
+
+    private func sendJSON(_ object: [String: Any], over connection: NWConnection) {
+        guard var data = try? JSONSerialization.data(withJSONObject: object, options: []) else { return }
+        data.append(0x0A)
+        connection.send(content: data, completion: .idempotent)
     }
 
     private func pushCachedRSSI(to sub: IncomingSubscriber) {
+        guard sub.isAuthenticated else { return }
         let now = Date()
         for fp in sub.subscribedKeys {
             if let cached = latestLocalRSSI[fp], now.timeIntervalSince(cached.timestamp) <= 4.0 {
-                let msg = "{\"type\":\"rssi\",\"fp\":\"\(fp)\",\"rssi\":\(cached.rssi)}\n"
-                if let payload = msg.data(using: .utf8) {
-                    sub.connection.send(content: payload, completion: .idempotent)
-                }
+                sendSignedServerFrame(to: sub, type: "rssi", fp: fp, rssi: cached.rssi)
             }
         }
     }
 
-    // MARK: - Relay Client (Receiving Signals from Same-Desk Peer)
+    // MARK: - Relay Client (Receiving Signals from Paired Same-Desk Peer)
 
     private func syncOutgoingSubscriptions(desired: [String: (peer: PeerInfo, keys: Set<String>)]) {
-        // 移除不再需要的订阅
+        // 移除不再需要或已解除配对的订阅
         for peerId in Array(outgoingSubscriptions.keys) where desired[peerId] == nil {
             outgoingSubscriptions[peerId]?.connection.cancel()
             outgoingSubscriptions.removeValue(forKey: peerId)
@@ -1132,22 +1763,16 @@ final class MacLanCoordinator {
             retryTimers.removeValue(forKey: peerId)
         }
 
-        // 建立或更新需要的订阅（若对端 Bonjour 端点已变更则立即切换重连；若正处于失败退避计时中，待退避到期后再重连）
+        // 建立或更新需要的加密认证订阅（若端点或订阅键集合变更，直接重连走全新挑战-应答握手）
         for (peerId, target) in desired {
             if let existing = outgoingSubscriptions[peerId] {
-                if existing.endpoint != target.peer.endpoint {
-                    DebugTrace.shared.log("LAN_NET", "client_endpoint_changed peer=\(target.peer.hostName) peerId=\(peerId)")
+                if existing.endpoint != target.peer.endpoint || existing.subscribedKeys != target.keys {
+                    DebugTrace.shared.log("LAN_NET", "client_reconnect_changed peer=\(target.peer.hostName) peerId=\(peerId)")
                     existing.connection.cancel()
                     outgoingSubscriptions.removeValue(forKey: peerId)
                     retryTimers[peerId]?.invalidate()
                     retryTimers.removeValue(forKey: peerId)
                 } else {
-                    if existing.subscribedKeys != target.keys {
-                        existing.subscribedKeys = target.keys
-                        if existing.isReady {
-                            sendSubscribePacket(to: existing)
-                        }
-                    }
                     continue
                 }
             }
@@ -1159,6 +1784,7 @@ final class MacLanCoordinator {
     }
 
     private func openOutgoingSubscription(peer: PeerInfo, keys: Set<String>) {
+        guard isPeerPaired(peer.id) else { return }
         retryTimers[peer.id]?.invalidate()
         retryTimers.removeValue(forKey: peer.id)
 
@@ -1183,28 +1809,17 @@ final class MacLanCoordinator {
                       ObjectIdentifier(current.connection) == connId else { return }
                 switch state {
                 case .ready:
-                    current.isReady = true
                     current.lastDataReceivedAt = Date()
                     current.pendingPingSentAt = nil
-                    DebugTrace.shared.log(
-                        "LAN_NET",
-                        "client_state state=ready peer=\(peerHostName) peerId=\(peerId) keysCount=\(current.subscribedKeys.count)"
-                    )
-                    self.sendSubscribePacket(to: current)
+                    // 等待服务端先下发 auth_challenge，完成双向 HMAC 校验后再将连接置为 isReady & isAuthenticated
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
-                    if !self.loggedRelayConnectedPeers.contains(peerId) {
-                        self.loggedRelayConnectedPeers.insert(peerId)
-                        self.onDiagnosticEvent?("log.lan.relay_connected", [peerHostName], false)
-                    }
-                    self.recomputeConflictsAndRelay()
                 case .waiting(let error):
-                    // Apple Network.framework 在对端重启换端口 / ECONNREFUSED 时会进入 .waiting 而非 .failed，
-                    // 必须主动取消并按退避重新解析 Bonjour 端口，否则会永久僵死无套接字！
                     DebugTrace.shared.log(
                         "LAN_NET",
                         "client_state state=waiting peer=\(peerHostName) peerId=\(peerId) err=\(Self.briefError(error))"
                     )
                     current.isReady = false
+                    current.isAuthenticated = false
                     current.connection.cancel()
                     self.outgoingSubscriptions.removeValue(forKey: peerId)
                     self.scheduleRetryIfStillDesired(peerId: peerId)
@@ -1215,6 +1830,7 @@ final class MacLanCoordinator {
                         "client_state state=failed peer=\(peerHostName) peerId=\(peerId) err=\(Self.briefError(error))"
                     )
                     current.isReady = false
+                    current.isAuthenticated = false
                     self.outgoingSubscriptions.removeValue(forKey: peerId)
                     self.scheduleRetryIfStillDesired(peerId: peerId)
                     self.recomputeConflictsAndRelay()
@@ -1224,6 +1840,7 @@ final class MacLanCoordinator {
                         "client_state state=cancelled peer=\(peerHostName) peerId=\(peerId)"
                     )
                     current.isReady = false
+                    current.isAuthenticated = false
                     self.outgoingSubscriptions.removeValue(forKey: peerId)
                     self.scheduleRetryIfStillDesired(peerId: peerId)
                     self.recomputeConflictsAndRelay()
@@ -1233,13 +1850,6 @@ final class MacLanCoordinator {
             }
         }
         conn.start(queue: .main)
-    }
-
-    private func sendSubscribePacket(to sub: OutgoingSubscription) {
-        let keysJSON = sub.subscribedKeys.sorted().map { "\"\($0)\"" }.joined(separator: ",")
-        let packet = "{\"type\":\"sub\",\"id\":\"\(instanceId)\",\"keys\":[\(keysJSON)]}\n"
-        guard let data = packet.data(using: .utf8) else { return }
-        sub.connection.send(content: data, completion: .idempotent)
     }
 
     private func receiveFromOutgoingSubscription(peerId: String, connId: ObjectIdentifier) {
@@ -1259,14 +1869,16 @@ final class MacLanCoordinator {
                     }
                     self.drainOutgoingLines(for: current)
                 }
+                guard let stillCur = self.outgoingSubscriptions[peerId],
+                      ObjectIdentifier(stillCur.connection) == connId else { return }
                 if isComplete || error != nil {
                     if let error {
                         DebugTrace.shared.log(
                             "LAN_NET",
-                            "client_recv_error peer=\(current.peerHostName) peerId=\(peerId) eof=\(isComplete) err=\(Self.briefError(error))"
+                            "client_recv_error peer=\(stillCur.peerHostName) peerId=\(peerId) eof=\(isComplete) err=\(Self.briefError(error))"
                         )
                     }
-                    current.connection.cancel()
+                    stillCur.connection.cancel()
                 } else {
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
                 }
@@ -1282,11 +1894,101 @@ final class MacLanCoordinator {
                   let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
                   let type = obj["type"] as? String else { continue }
 
+            // 1. 收到服务端挑战 Nonce -> 用长期共享密钥派生会话密钥并发送带 HMAC 的 sub
+            if type == "auth_challenge" {
+                guard !sub.isAuthenticated,
+                      let serverId = obj["id"] as? String, serverId == sub.peerId,
+                      let nonceB64 = obj["nonce"] as? String,
+                      let serverNonce = Data(base64Encoded: nonceB64), serverNonce.count == 16,
+                      let longTermKey = pairedPeers[sub.peerId]?.symmetricKey else {
+                    DebugTrace.shared.log("LAN_NET", "client_auth_challenge_invalid peer=\(sub.peerHostName) peerId=\(sub.peerId)")
+                    sub.connection.cancel()
+                    return
+                }
+                let clientNonce = LanPairingCrypto.randomNonce()
+                let sessionKey = LanPairingCrypto.deriveSessionKey(
+                    longTermKey: longTermKey,
+                    serverNonce: serverNonce,
+                    clientNonce: clientNonce,
+                    serverId: serverId,
+                    clientId: instanceId
+                )
+                let sortedKeys = sub.subscribedKeys.sorted()
+                let mac = LanPairingCrypto.subscribeMAC(
+                    sessionKey: sessionKey,
+                    clientId: instanceId,
+                    serverId: serverId,
+                    sortedKeys: sortedKeys
+                )
+                sub.sessionKey = sessionKey
+                sendJSON([
+                    "type": "sub",
+                    "v": 3,
+                    "id": instanceId,
+                    "keys": sortedKeys,
+                    "cnonce": clientNonce.base64EncodedString(),
+                    "mac": mac
+                ], over: sub.connection)
+                continue
+            }
+
+            // 2. 收到服务端双向认证确认 auth_ok -> 校验服务端 HMAC 后才正式激活加密共享连接
+            if type == "auth_ok" {
+                guard !sub.isAuthenticated,
+                      let sessionKey = sub.sessionKey,
+                      let mac = obj["mac"] as? String,
+                      LanPairingCrypto.verifyAuthOKMAC(mac, sessionKey: sessionKey, serverId: sub.peerId, clientId: instanceId) else {
+                    DebugTrace.shared.log("LAN_NET", "client_auth_ok_invalid peer=\(sub.peerHostName) peerId=\(sub.peerId)")
+                    sub.connection.cancel()
+                    return
+                }
+                sub.isAuthenticated = true
+                sub.isReady = true
+                sub.txSeq = 0
+                sub.lastRxSeq = 0
+                DebugTrace.shared.log(
+                    "LAN_NET",
+                    "client_state state=ready peer=\(sub.peerHostName) peerId=\(sub.peerId) keysCount=\(sub.subscribedKeys.count) auth=hmac_v3"
+                )
+                if !loggedRelayConnectedPeers.contains(sub.peerId) {
+                    loggedRelayConnectedPeers.insert(sub.peerId)
+                    onDiagnosticEvent?("log.lan.relay_connected", [sub.peerHostName], false)
+                }
+                recomputeConflictsAndRelay()
+                continue
+            }
+
+            // 3. 业务帧（pong / rssi / lost / yield）：严格要求已通过双向认证、序号严格递增且 HMAC 校验通过
+            guard sub.isAuthenticated,
+                  let sessionKey = sub.sessionKey,
+                  let seq = Self.parseUInt64(obj["seq"]),
+                  seq > sub.lastRxSeq,
+                  let mac = obj["mac"] as? String else {
+                DebugTrace.shared.log("LAN_NET", "client_frame_auth_failed peer=\(sub.peerHostName) peerId=\(sub.peerId) type=\(type)")
+                sub.connection.cancel()
+                return
+            }
+            let fp = (obj["fp"] as? String) ?? ""
+            let rssiVal = obj["rssi"] as? Int
+            guard LanPairingCrypto.verifyFrameMAC(
+                mac,
+                sessionKey: sessionKey,
+                direction: "s2c",
+                seq: seq,
+                type: type,
+                fp: fp,
+                rssi: rssiVal
+            ) else {
+                DebugTrace.shared.log("LAN_NET", "client_frame_mac_mismatch peer=\(sub.peerHostName) peerId=\(sub.peerId) type=\(type)")
+                sub.connection.cancel()
+                return
+            }
+            sub.lastRxSeq = seq
+
             if type == "pong" {
                 continue
             }
-            guard let fp = obj["fp"] as? String else { continue }
-            guard sub.subscribedKeys.contains(fp) else {
+            guard !fp.isEmpty, sub.subscribedKeys.contains(fp) else {
                 DebugTrace.shared.logThrottled(
                     key: "lan.drop_unsub.\(sub.peerId).\(fp)",
                     minInterval: 5.0,
@@ -1296,7 +1998,7 @@ final class MacLanCoordinator {
                 continue
             }
 
-            if type == "rssi", let rssi = obj["rssi"] as? Int, (-110...0).contains(rssi) {
+            if type == "rssi", let rssi = rssiVal, (-110...0).contains(rssi) {
                 onRelayedRSSI?(fp, rssi, sub.peerHostName, sub.peerId)
             } else if type == "lost" {
                 onRelayedLost?(fp, sub.peerHostName)
@@ -1307,7 +2009,7 @@ final class MacLanCoordinator {
     }
 
     private func scheduleRetryIfStillDesired(peerId: String) {
-        guard discoveryEnabled, relayEnabled else { return }
+        guard discoveryEnabled, relayEnabled, isPeerPaired(peerId) else { return }
         retryTimers[peerId]?.invalidate()
         retryTimers[peerId] = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -1338,6 +2040,16 @@ final class MacLanCoordinator {
     }
 
     // MARK: - Helpers
+
+    private static func parseUInt64(_ raw: Any?) -> UInt64? {
+        if let u = raw as? UInt64 { return u }
+        if let i = raw as? Int, i >= 0 { return UInt64(i) }
+        if let n = raw as? NSNumber {
+            let v = n.int64Value
+            return v >= 0 ? UInt64(v) : nil
+        }
+        return nil
+    }
 
     private static func briefError(_ error: NWError) -> String {
         switch error {

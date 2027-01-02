@@ -4,6 +4,9 @@ extension MacAppController {
     // MARK: - LAN Coordinator Wiring
 
     func bindLanCoordinatorCallbacks() {
+        lanPairedPeers = lanCoordinator.allPairedPeers()
+        lanDiscoveredPeers = lanCoordinator.allDiscoveredPeers()
+
         lanCoordinator.onConflictsChanged = { [weak self] conflicts in
             guard let self else { return }
             let previousConflicts = self.lanConflicts
@@ -29,6 +32,21 @@ extension MacAppController {
                 self.lanYieldedUntil.removeAll()
                 self.singleScanner.setLanYieldedTargets([])
             }
+        }
+        lanCoordinator.onDiscoveredPeersChanged = { [weak self] peers in
+            self?.lanDiscoveredPeers = peers
+        }
+        lanCoordinator.onPairedPeersChanged = { [weak self] paired in
+            self?.lanPairedPeers = paired
+        }
+        lanCoordinator.onPairingStateChanged = { [weak self] code, expiresAt in
+            self?.lanHostingPairingCode = code
+            self?.lanHostingPairingExpiresAt = expiresAt
+        }
+        lanCoordinator.onPairingCompleted = { [weak self] peerHostName in
+            guard let self else { return }
+            self.lanPairingFeedbackIsError = false
+            self.lanPairingFeedbackText = self.appLanguage.f("settings.lan_pair_success", peerHostName)
         }
         lanCoordinator.onPeerHostNamesChanged = { [weak self] names in
             self?.singleScanner.setExcludedLanMacNames(names)
@@ -67,8 +85,69 @@ extension MacAppController {
         logEvent(key: "log.lan.relay_enabled", category: .info)
     }
 
+    /// 返回因使用通用名（如 iPhone / Apple Watch / iPad）或与本机其他已绑定钥匙重名而无法参与局域网共享的设备名称列表
+    var lanExcludedKeyWarningNames: [String] {
+        let ambiguous = ambiguousLocalFingerprints()
+        var names: [String] = []
+        for dev in singleModeDevices {
+            guard let fp = MacLanCoordinator.fingerprint(for: dev.name) else {
+                names.append(dev.name)
+                continue
+            }
+            if ambiguous.contains(fp) {
+                names.append(dev.name)
+            }
+        }
+        return names
+    }
+
+    func startLanPairingHost() {
+        if !lanConflictDetectionEnabled { lanConflictDetectionEnabled = true }
+        if !lanSignalRelayEnabled { lanSignalRelayEnabled = true }
+        lanPairingFeedbackText = nil
+        lanPairingFeedbackIsError = false
+        _ = lanCoordinator.startHostingPairingCode()
+    }
+
+    func cancelLanPairingHost() {
+        lanCoordinator.cancelHostingPairingCode()
+    }
+
+    func submitLanPairingCode(peerId: String, code: String, onSuccess: @escaping () -> Void = {}) {
+        lanPairingFeedbackText = nil
+        lanPairingFeedbackIsError = false
+        lanPairingBusy = true
+        lanCoordinator.pairWithPeer(peerId: peerId, code: code) { [weak self] result in
+            guard let self else { return }
+            self.lanPairingBusy = false
+            switch result {
+            case .success(let hostName):
+                self.lanPairingFeedbackIsError = false
+                self.lanPairingFeedbackText = self.appLanguage.f("settings.lan_pair_success", hostName)
+                onSuccess()
+            case .failure(let err):
+                self.lanPairingFeedbackIsError = true
+                switch err {
+                case .invalidCode:
+                    self.lanPairingFeedbackText = self.appLanguage.s("settings.lan_pair_err_invalid_code")
+                case .notHosting:
+                    self.lanPairingFeedbackText = self.appLanguage.s("settings.lan_pair_err_not_hosting")
+                case .peerNotFound, .connectionFailed:
+                    self.lanPairingFeedbackText = self.appLanguage.s("settings.lan_pair_err_unreachable")
+                case .cancelled:
+                    self.lanPairingFeedbackText = nil
+                    self.lanPairingFeedbackIsError = false
+                }
+            }
+        }
+    }
+
+    func unpairLanPeer(peerId: String) {
+        lanCoordinator.unpairPeer(peerId: peerId)
+    }
+
     /// 检测本机是否绑定了多台同名（指纹碰撞）设备；存在重复指纹时跳过该指纹的局域网共享以防本机内部串线
-    private func ambiguousLocalFingerprints() -> Set<String> {
+    func ambiguousLocalFingerprints() -> Set<String> {
         var counts: [String: Int] = [:]
         for dev in singleModeDevices {
             guard let fp = MacLanCoordinator.fingerprint(for: dev.name) else { continue }

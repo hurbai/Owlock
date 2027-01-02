@@ -200,6 +200,13 @@ final class MacAppController: ObservableObject {
         }
     }
     @Published var lanConflicts: [MacLanCoordinator.ConflictNotice] = []
+    @Published var lanDiscoveredPeers: [MacLanCoordinator.PeerInfo] = []
+    @Published var lanPairedPeers: [LanPairedPeer] = []
+    @Published var lanHostingPairingCode: String? = nil
+    @Published var lanHostingPairingExpiresAt: Date? = nil
+    @Published var lanPairingBusy: Bool = false
+    @Published var lanPairingFeedbackText: String? = nil
+    @Published var lanPairingFeedbackIsError: Bool = false
     @Published var dismissedLanConflictSignature: String? = nil
     @Published var activeLanRelayPeerName: String? = nil
 

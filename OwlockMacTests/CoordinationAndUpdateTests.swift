@@ -1,5 +1,6 @@
 import XCTest
 import Network
+import CryptoKit
 @testable import Owlock
 
 @MainActor
@@ -98,61 +99,226 @@ final class MacLanCoordinatorTests: XCTestCase {
         XCTAssertNotEqual(a, cNewPort, "PeerInfo equality must detect endpoint port changes so clients reconnect")
     }
 
-    func testValidatedIncomingSubscriptionKeysEnforcesBonjourPeerAndSharedBounds() {
-        let ep = NWEndpoint.hostPort(host: .ipv4(.loopback), port: 12345)
-        let relayPeer = MacLanCoordinator.PeerInfo(
+    func testValidatedAuthenticatedSubscriptionRejectsUnpairedTamperedAndNonOverlapping() {
+        let longTermKeyData = LanPairingCrypto.randomNonce(byteCount: 32)
+        let pairedPeer = LanPairedPeer(
             id: "peerA",
             hostName: "MacBook",
-            boundKeys: ["fp_shared", "fp_peer_only"],
-            connectedKeys: [],
-            relayEnabled: true,
-            protocolVersion: 2,
-            endpoint: ep
+            sharedKeyBase64: longTermKeyData.base64EncodedString(),
+            pairedAt: Date()
         )
-        let noRelayPeer = MacLanCoordinator.PeerInfo(
-            id: "peerB",
-            hostName: "OtherMac",
-            boundKeys: ["fp_shared"],
-            connectedKeys: [],
-            relayEnabled: false,
-            protocolVersion: 2,
-            endpoint: ep
-        )
-        let knownPeers = ["peerA": relayPeer, "peerB": noRelayPeer]
+        let pairedPeers = ["peerA": pairedPeer]
+        let serverId = "server01"
+        let serverNonce = LanPairingCrypto.randomNonce(byteCount: 16)
+        let clientNonce = LanPairingCrypto.randomNonce(byteCount: 16)
         let localKeys: Set<String> = ["fp_shared", "fp_local_only"]
 
-        // Unknown peer not seen via Bonjour must be rejected
-        XCTAssertNil(MacLanCoordinator.validatedIncomingSubscriptionKeys(
+        let sessionKey = LanPairingCrypto.deriveSessionKey(
+            longTermKey: SymmetricKey(data: longTermKeyData),
+            serverNonce: serverNonce,
+            clientNonce: clientNonce,
+            serverId: serverId,
+            clientId: "peerA"
+        )
+        let reqKeys = ["fp_shared", "fp_unshared"]
+        let validMAC = LanPairingCrypto.subscribeMAC(
+            sessionKey: sessionKey,
+            clientId: "peerA",
+            serverId: serverId,
+            sortedKeys: reqKeys.sorted()
+        )
+
+        // 1. Unpaired stranger must be rejected
+        XCTAssertNil(MacLanCoordinator.validatedAuthenticatedSubscription(
             peerId: "stranger",
             requestedKeys: ["fp_shared"],
+            clientNonceBase64: clientNonce.base64EncodedString(),
+            macBase64: validMAC,
+            serverId: serverId,
+            serverNonce: serverNonce,
             localKeys: localKeys,
-            knownPeers: knownPeers
+            pairedPeers: pairedPeers
         ))
 
-        // Peer with relayEnabled == false must be rejected
-        XCTAssertNil(MacLanCoordinator.validatedIncomingSubscriptionKeys(
-            peerId: "peerB",
+        // 2. Paired peer with tampered key list / wrong MAC must be rejected
+        XCTAssertNil(MacLanCoordinator.validatedAuthenticatedSubscription(
+            peerId: "peerA",
             requestedKeys: ["fp_shared"],
+            clientNonceBase64: clientNonce.base64EncodedString(),
+            macBase64: validMAC,
+            serverId: serverId,
+            serverNonce: serverNonce,
             localKeys: localKeys,
-            knownPeers: knownPeers
+            pairedPeers: pairedPeers
         ))
 
-        // Known peer requesting keys outside local ∩ peer.boundKeys gets clamped strictly to shared overlap
-        let allowed = MacLanCoordinator.validatedIncomingSubscriptionKeys(
+        // 3. Paired peer with valid HMAC is accepted and clamped strictly to localKeys intersection
+        let verified = MacLanCoordinator.validatedAuthenticatedSubscription(
             peerId: "peerA",
-            requestedKeys: ["fp_shared", "fp_local_only", "fp_peer_only", "fp_fake"],
+            requestedKeys: reqKeys,
+            clientNonceBase64: clientNonce.base64EncodedString(),
+            macBase64: validMAC,
+            serverId: serverId,
+            serverNonce: serverNonce,
             localKeys: localKeys,
-            knownPeers: knownPeers
+            pairedPeers: pairedPeers
         )
-        XCTAssertEqual(allowed, ["fp_shared"])
+        XCTAssertEqual(verified?.allowedKeys, ["fp_shared"])
 
-        // Known peer requesting only unshared keys must be rejected
-        XCTAssertNil(MacLanCoordinator.validatedIncomingSubscriptionKeys(
+        // 4. Paired peer requesting only unshared keys is rejected even with valid HMAC
+        let disjointMAC = LanPairingCrypto.subscribeMAC(
+            sessionKey: sessionKey,
+            clientId: "peerA",
+            serverId: serverId,
+            sortedKeys: ["fp_other"]
+        )
+        XCTAssertNil(MacLanCoordinator.validatedAuthenticatedSubscription(
             peerId: "peerA",
-            requestedKeys: ["fp_local_only", "fp_fake"],
+            requestedKeys: ["fp_other"],
+            clientNonceBase64: clientNonce.base64EncodedString(),
+            macBase64: disjointMAC,
+            serverId: serverId,
+            serverNonce: serverNonce,
             localKeys: localKeys,
-            knownPeers: knownPeers
+            pairedPeers: pairedPeers
         ))
+    }
+
+    func testLanPairingX25519HandshakeAndWrongCodeRejection() throws {
+        let hostPriv = Curve25519.KeyAgreement.PrivateKey()
+        let joinerPriv = Curve25519.KeyAgreement.PrivateKey()
+        let hostPub = hostPriv.publicKey.rawRepresentation
+        let joinerPub = joinerPriv.publicKey.rawRepresentation
+        let hostNonce = LanPairingCrypto.randomNonce()
+        let joinerNonce = LanPairingCrypto.randomNonce()
+
+        let hostShared = try hostPriv.sharedSecretFromKeyAgreement(with: joinerPriv.publicKey)
+        let joinerShared = try joinerPriv.sharedSecretFromKeyAgreement(with: hostPriv.publicKey)
+
+        // Matching 6-digit codes (with whitespace normalized) derive identical 256-bit keys and valid mutual proofs
+        let hostDerived = LanPairingCrypto.derivePairingKeys(
+            sharedSecret: hostShared,
+            pairingCode: "482917",
+            joinerNonce: joinerNonce,
+            hostNonce: hostNonce
+        )
+        let joinerDerived = LanPairingCrypto.derivePairingKeys(
+            sharedSecret: joinerShared,
+            pairingCode: "482 917",
+            joinerNonce: joinerNonce,
+            hostNonce: hostNonce
+        )
+        XCTAssertEqual(hostDerived.longTermKeyData.count, 32)
+        XCTAssertEqual(hostDerived.longTermKeyData, joinerDerived.longTermKeyData)
+
+        let hostProof = LanPairingCrypto.computePairingProof(
+            role: "host",
+            hostId: "host0001",
+            joinerId: "join0002",
+            hostPublicKey: hostPub,
+            joinerPublicKey: joinerPub,
+            confirmKey: hostDerived.confirmKey
+        )
+        XCTAssertTrue(LanPairingCrypto.verifyPairingProof(
+            hostProof,
+            role: "host",
+            hostId: "host0001",
+            joinerId: "join0002",
+            hostPublicKey: hostPub,
+            joinerPublicKey: joinerPub,
+            confirmKey: joinerDerived.confirmKey
+        ))
+
+        let joinerProof = LanPairingCrypto.computePairingProof(
+            role: "joiner",
+            hostId: "host0001",
+            joinerId: "join0002",
+            hostPublicKey: hostPub,
+            joinerPublicKey: joinerPub,
+            confirmKey: joinerDerived.confirmKey
+        )
+        XCTAssertTrue(LanPairingCrypto.verifyPairingProof(
+            joinerProof,
+            role: "joiner",
+            hostId: "host0001",
+            joinerId: "join0002",
+            hostPublicKey: hostPub,
+            joinerPublicKey: joinerPub,
+            confirmKey: hostDerived.confirmKey
+        ))
+
+        // Wrong 6-digit code must fail proof verification and derive a completely different key
+        let wrongDerived = LanPairingCrypto.derivePairingKeys(
+            sharedSecret: joinerShared,
+            pairingCode: "482918",
+            joinerNonce: joinerNonce,
+            hostNonce: hostNonce
+        )
+        XCTAssertNotEqual(hostDerived.longTermKeyData, wrongDerived.longTermKeyData)
+        XCTAssertFalse(LanPairingCrypto.verifyPairingProof(
+            hostProof,
+            role: "host",
+            hostId: "host0001",
+            joinerId: "join0002",
+            hostPublicKey: hostPub,
+            joinerPublicKey: joinerPub,
+            confirmKey: wrongDerived.confirmKey
+        ))
+    }
+
+    func testLanSessionFrameMACDirectionAndTamperProtection() {
+        let key = SymmetricKey(size: .bits256)
+        let mac = LanPairingCrypto.frameMAC(
+            sessionKey: key,
+            direction: "s2c",
+            seq: 7,
+            type: "rssi",
+            fp: "5fbb40ae",
+            rssi: -65
+        )
+        XCTAssertTrue(LanPairingCrypto.verifyFrameMAC(
+            mac,
+            sessionKey: key,
+            direction: "s2c",
+            seq: 7,
+            type: "rssi",
+            fp: "5fbb40ae",
+            rssi: -65
+        ))
+        // Reversing direction, replaying with another seq, or tampering RSSI/fp must all fail
+        XCTAssertFalse(LanPairingCrypto.verifyFrameMAC(mac, sessionKey: key, direction: "c2s", seq: 7, type: "rssi", fp: "5fbb40ae", rssi: -65))
+        XCTAssertFalse(LanPairingCrypto.verifyFrameMAC(mac, sessionKey: key, direction: "s2c", seq: 8, type: "rssi", fp: "5fbb40ae", rssi: -65))
+        XCTAssertFalse(LanPairingCrypto.verifyFrameMAC(mac, sessionKey: key, direction: "s2c", seq: 7, type: "rssi", fp: "5fbb40ae", rssi: -45))
+        XCTAssertFalse(LanPairingCrypto.verifyFrameMAC(mac, sessionKey: key, direction: "s2c", seq: 7, type: "rssi", fp: "deadbeef", rssi: -65))
+
+        let okMAC = LanPairingCrypto.authOKMAC(sessionKey: key, serverId: "srv1", clientId: "cli1")
+        XCTAssertTrue(LanPairingCrypto.verifyAuthOKMAC(okMAC, sessionKey: key, serverId: "srv1", clientId: "cli1"))
+        XCTAssertFalse(LanPairingCrypto.verifyAuthOKMAC(okMAC, sessionKey: key, serverId: "cli1", clientId: "srv1"))
+    }
+
+    func testLanPairingStorePersistsWith0600Permissions() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OwlockPairingStoreTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = LanPairingStore(directory: tempDir)
+        let keyData = LanPairingCrypto.randomNonce(byteCount: 32)
+        let peer = LanPairedPeer(
+            id: "abcd1234",
+            hostName: "MacBook Pro",
+            sharedKeyBase64: keyData.base64EncodedString(),
+            pairedAt: Date(timeIntervalSince1970: 1_767_225_600)
+        )
+        XCTAssertTrue(store.saveAll(["abcd1234": peer]))
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(perms, 0o600)
+
+        let reloaded = store.loadAll()
+        XCTAssertEqual(reloaded["abcd1234"], peer)
+        XCTAssertNotNil(reloaded["abcd1234"]?.symmetricKey)
     }
 
     func testLanProbePolicyBlocksCrosstalkWhenPeerCloseEnough() {

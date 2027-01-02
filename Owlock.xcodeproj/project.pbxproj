@@ -15,6 +15,7 @@
 		3B49B9AE8343D0347AA34066 /* DebugTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = C55FB25DC0EABB0ECB85B59A /* DebugTrace.swift */; };
 		3C95F985ED9CF277A2871AD2 /* LocalizationLogAndSubprocessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E221BE847AEB67E4A1FBE0E8 /* LocalizationLogAndSubprocessTests.swift */; };
 		514CB48FCDB52AB68EE8E971 /* MacSystemGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E7077A0892EB44B0F98F467 /* MacSystemGuard.swift */; };
+		55621D41D8785FECA1E050DB /* LanPairingAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 057AD3DACE36A643AC6C8A22 /* LanPairingAuth.swift */; };
 		5828BF468B71A94F4A1A1DA3 /* MacPermissionNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F02D8DD88C36223E30995236 /* MacPermissionNotifier.swift */; };
 		60D84CCE2FD9623764375C39 /* DeviceClassifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63190CFBEE87453D8282345B /* DeviceClassifierTests.swift */; };
 		65A497A8C14E823355C4C3F3 /* OwlockDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6B5E763046A4804EA5AC5E /* OwlockDefaults.swift */; };
@@ -59,6 +60,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		057AD3DACE36A643AC6C8A22 /* LanPairingAuth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanPairingAuth.swift; sourceTree = "<group>"; };
 		0F4E774C4EBD6828DDB12117 /* AppBundleInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBundleInstaller.swift; sourceTree = "<group>"; };
 		1DB5ABD89269A2BAF8A28EF0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1F4DC25D80BF41F15F4FAA30 /* LanConflictBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanConflictBannerView.swift; sourceTree = "<group>"; };
@@ -204,6 +206,7 @@
 				C55FB25DC0EABB0ECB85B59A /* DebugTrace.swift */,
 				6732B5D3153BEC209257A745 /* DeviceClassifier.swift */,
 				92CCA9F11CBCD3C71C6D9AF3 /* EventLogStore.swift */,
+				057AD3DACE36A643AC6C8A22 /* LanPairingAuth.swift */,
 				8CABE386218CF1C268C302EC /* Models.swift */,
 				DC6B5E763046A4804EA5AC5E /* OwlockDefaults.swift */,
 				38A1D085C66541F2F2A703DA /* OwlockDistance.swift */,
@@ -342,6 +345,7 @@
 				6C10F70F2A1202EDF693AD3E /* EventLogStore.swift in Sources */,
 				B7082DBBB786B5107004EDA3 /* KeychainHelper.swift in Sources */,
 				752D8D624EF3CECBFE422FF4 /* LanConflictBannerView.swift in Sources */,
+				55621D41D8785FECA1E050DB /* LanPairingAuth.swift in Sources */,
 				274D69568E21B478A7E7BB86 /* LocalCodeSigner.swift in Sources */,
 				A8B56F2CB63D09B0428220E3 /* LogsPageView.swift in Sources */,
 				823563158345D774798347B8 /* MacAppController+Calibration.swift in Sources */,
@@ -461,7 +465,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -475,7 +479,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.41;
+				MARKETING_VERSION = 1.0.42;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -577,7 +581,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -597,7 +601,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.41;
+				MARKETING_VERSION = 1.0.42;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

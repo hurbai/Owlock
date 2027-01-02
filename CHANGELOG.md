@@ -4,6 +4,26 @@
 
 ---
 
+## [v1.0.42] - 2027-01-03
+
+### 安全升级 · 局域网一次性 6 位配对码与双向 HMAC 认证
+- **同桌多 Mac 局域网信号共享全面升级为加密认证协议（v3）**：
+  - 新增 `LanPairingAuth.swift`（纯 Apple `CryptoKit` 零依赖实现）：两台 Mac 首次开启共享时通过一次性 6 位配对码（3 分钟有效、连续输错 5 次自动作废）+ X25519 ECDH + HKDF-SHA256 双向确认协商 256-bit 长期共享密钥，独立存放在 `0600` 权限的 `lan_paired_peers.json`（不增加更新后的钥匙串弹窗）；
+  - 配对一次后永久全自动：每次建立信号共享连接均执行双向挑战-应答认证（`auth_challenge` → HMAC `sub` → `auth_ok`），每条 `rssi`/`lost`/`yield`/`probe`/`ping`/`pong` 帧携带方向标记（`s2c`/`c2s`）、严格递增序号与 HMAC-SHA256 防篡改、防重放；
+  - 严格拒绝所有未配对设备接入信号中继，彻底根治公司/共享 Wi-Fi 下伪造 Bonjour/RSSI 绕过锁屏或碰键解锁、同事同名手机（如默认 `iPhone 15 Pro`）误串台，以及首次启动 Bonjour 发现竞态拒绝问题；
+  - 在设置页新增简洁的「已配对的同桌 Mac」卡片（显示配对码 / 输入配对码 / 移除配对）及主面板未配对一键引导横幅。
+
+### 修复与体验打磨
+- **修复交互式/长时子进程被 60 秒默认超时误杀回归**：
+  - `AppBundleInstaller.runAppleScriptAdminShell`（系统管理员密码授权弹窗）与 `MacSystemGuard.runShortcut`（后台异步快捷指令）显式传入 `timeout: 0`，避免用户输密码较慢或快捷指令耗时超过 60 秒时被提前终止。
+- **消除 `SubprocessRunner` 管道排空超时后的数据竞争**：
+  - `SubprocessRunner.DataBox` 使用 `NSLock` 保护并发读写，并在管道排空超限时直接返回空输出，杜绝与后台读线程的数据竞争。
+- **通用设备名与本机重名设备可见提醒**：
+  - 开启局域网协作时，若存在被过滤的通用设备名（如 `iPhone` / `Apple Watch` / `iPad`）或本机重名设备，设置页自动显示橙色引导提示，不再静默跳过。
+- **单元测试扩展**：新增 X25519 6 位配对码协商、双向 HMAC 挑战-应答与错码/篡改/重放拒绝、`LanPairingStore` 0600 持久化，以及 `validatedAuthenticatedSubscription` 安全边界测试（共 57 项单元测试全部通过）。
+
+---
+
 ## [v1.0.41] - 2027-01-03
 
 ### 架构精简与安全加固

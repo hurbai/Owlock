@@ -3,6 +3,7 @@ import SwiftUI
 struct LanConflictBannerView: View {
     @ObservedObject var controller: MacAppController
     let conflict: MacLanCoordinator.ConflictNotice
+    var onOpenSettings: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     private var lang: AppLanguage { controller.appLanguage }
@@ -10,8 +11,8 @@ struct LanConflictBannerView: View {
     @MainActor
     static func visibleConflict(for controller: MacAppController) -> MacLanCoordinator.ConflictNotice? {
         guard controller.lanConflictDetectionEnabled else { return nil }
-        // 若双方均已开启同局域网共享，始终以柔和蓝条展示共享状态；否则按用户是否点过忽略过滤冲突提醒
-        if let paired = controller.lanConflicts.first(where: { $0.isActivelyRelaying || (controller.lanSignalRelayEnabled && $0.peerRelayEnabled) }) {
+        // 若双方已配对且均开启同局域网共享，始终以柔和蓝条展示共享状态；否则按用户是否点过忽略过滤提醒
+        if let paired = controller.lanConflicts.first(where: { $0.isActivelyRelaying || (controller.lanSignalRelayEnabled && $0.peerRelayEnabled && $0.isPaired) }) {
             return paired
         }
         return controller.lanConflicts.first { notice in
@@ -23,17 +24,18 @@ struct LanConflictBannerView: View {
         let separator = (lang.resolved == .en) ? ", " : "、"
         let deviceLabel = conflict.deviceNames.joined(separator: separator)
         let bothRelayEnabled = controller.lanSignalRelayEnabled && conflict.peerRelayEnabled
-        let isRelayActive = bothRelayEnabled || conflict.isActivelyRelaying || controller.activeLanRelayPeerName == conflict.peerHostName
+        let isRelayActive = (bothRelayEnabled && conflict.isPaired) || conflict.isActivelyRelaying || controller.activeLanRelayPeerName == conflict.peerHostName
+        let needsPairing = controller.lanSignalRelayEnabled && !conflict.isPaired
         let isSignalCurrentlyLive = controller.isPhoneConnected
             || conflict.peerHoldingActiveBLE
             || conflict.isActivelyRelaying
             || controller.activeLanRelayPeerName == conflict.peerHostName
-        let waitingPeerRelay = controller.lanSignalRelayEnabled && !conflict.peerRelayEnabled
+        let waitingPeerRelay = controller.lanSignalRelayEnabled && conflict.isPaired && !conflict.peerRelayEnabled
         let uiBlue = OwlockTheme.uiBlue(colorScheme)
         let tint: Color = isRelayActive ? uiBlue : OwlockTheme.uiOrange(colorScheme)
 
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: isRelayActive ? "wifi.circle.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: isRelayActive ? "lock.shield.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(tint)
                 .font(.system(size: 13.5))
                 .padding(.top, 1)
@@ -46,6 +48,30 @@ struct LanConflictBannerView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                } else if needsPairing {
+                    Text(lang.s("main.lan_pairing_required_title"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Text(lang.f("main.lan_pairing_required_desc", conflict.peerHostName, deviceLabel))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let onOpenSettings {
+                        HStack(spacing: 6) {
+                            Button {
+                                onOpenSettings()
+                            } label: {
+                                Text(lang.s("main.go_to_pair"))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(uiBlue)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+                    }
                 } else {
                     if conflict.peerHoldingActiveBLE {
                         Text(lang.s("main.another_mac_is_connected"))
@@ -68,6 +94,9 @@ struct LanConflictBannerView: View {
                         HStack(spacing: 6) {
                             Button {
                                 controller.enableLanSignalRelayFromBanner()
+                                if !conflict.isPaired {
+                                    onOpenSettings?()
+                                }
                             } label: {
                                 Text(lang.s("main.enable_desk_sync"))
                                     .font(.system(size: 10.5, weight: .semibold))

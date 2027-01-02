@@ -152,7 +152,8 @@ enum MacShortcutsRunner {
             guard FileManager.default.isExecutableFile(atPath: shortcutsExecutablePath) else {
                 return
             }
-            _ = try? SubprocessRunner.runQuiet(shortcutsExecutablePath, arguments: ["run", trimmed])
+            // 用户自定义快捷指令可能运行较长时间，且已在后台 .utility 队列异步执行，不设强杀超时
+            _ = try? SubprocessRunner.runQuiet(shortcutsExecutablePath, arguments: ["run", trimmed], timeout: 0)
         }
     }
 }

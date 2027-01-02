@@ -9,6 +9,9 @@ struct SettingsPageView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var updateScrollPulse = 0
+    @State private var isEnteringLanPairCode = false
+    @State private var selectedLanPairPeerId = ""
+    @State private var lanPairCodeInput = ""
 
     private var lang: AppLanguage { controller.appLanguage }
 
@@ -264,6 +267,15 @@ struct SettingsPageView: View {
             }
 
             if controller.lanConflictDetectionEnabled {
+                let excludedNames = controller.lanExcludedKeyWarningNames
+                if !excludedNames.isEmpty {
+                    let sep = (lang.resolved == .en) ? ", " : "、"
+                    Text(lang.f("settings.lan_generic_or_duplicate_name_hint", excludedNames.joined(separator: sep)))
+                        .font(.system(size: 10))
+                        .foregroundStyle(OwlockTheme.uiOrange(colorScheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 VStack(alignment: .leading, spacing: 3) {
                     ToggleRow(
                         title: lang.s("settings.same_desk_signal_sharing"),
@@ -274,9 +286,181 @@ struct SettingsPageView: View {
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                if controller.lanSignalRelayEnabled {
+                    lanPairingSection
+                }
             }
         }
         .cardStyle()
+    }
+
+    private var lanPairingSection: some View {
+        let uiBlue = OwlockTheme.uiBlue(colorScheme)
+        let uiGreen = OwlockTheme.uiGreen(colorScheme)
+        let pairedIds = Set(controller.lanPairedPeers.map { $0.id })
+        let unpairedNearby = controller.lanDiscoveredPeers.filter { !pairedIds.contains($0.id) }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            Divider().opacity(0.45)
+
+            Text(lang.s("settings.lan_paired_macs_title"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            if controller.lanPairedPeers.isEmpty {
+                Text(lang.s("settings.lan_no_paired_macs"))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(spacing: 4) {
+                    ForEach(controller.lanPairedPeers) { peer in
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.shield.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(uiGreen)
+                            Text(peer.hostName)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                            Spacer()
+                            Button(lang.s("settings.lan_unpair")) {
+                                controller.unpairLanPeer(peerId: peer.id)
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.045))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+            }
+
+            if let hostCode = controller.lanHostingPairingCode {
+                let formatted = hostCode.count == 6
+                    ? "\(hostCode.prefix(3)) \(hostCode.suffix(3))"
+                    : hostCode
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text(formatted)
+                            .font(.system(size: 20, weight: .bold, design: .monospaced))
+                            .foregroundStyle(uiBlue)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button(lang.s("settings.cancel")) {
+                            controller.cancelLanPairingHost()
+                        }
+                        .controlSize(.small)
+                    }
+                    Text(lang.s("settings.lan_pair_code_hint"))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+                .background(uiBlue.opacity(colorScheme == .dark ? 0.14 : 0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else if isEnteringLanPairCode {
+                VStack(alignment: .leading, spacing: 6) {
+                    if unpairedNearby.isEmpty {
+                        Text(lang.s("settings.lan_no_nearby_macs"))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        let effectiveTargetId = unpairedNearby.contains(where: { $0.id == selectedLanPairPeerId })
+                            ? selectedLanPairPeerId
+                            : (unpairedNearby.first(where: { $0.isHostingPairing })?.id ?? unpairedNearby[0].id)
+
+                        HStack(spacing: 6) {
+                            Text(lang.s("settings.lan_select_mac"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { effectiveTargetId },
+                                set: { selectedLanPairPeerId = $0 }
+                            )) {
+                                ForEach(unpairedNearby) { peer in
+                                    let suffix = peer.isHostingPairing ? " (\(lang.s("settings.lan_pair_waiting_badge")))" : ""
+                                    Text("\(peer.hostName)\(suffix)").tag(peer.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(maxWidth: 185)
+                        }
+
+                        HStack(spacing: 6) {
+                            TextField(lang.s("settings.lan_pair_code_placeholder"), text: $lanPairCodeInput)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                                .controlSize(.small)
+                                .onSubmit {
+                                    submitLanPair(targetId: effectiveTargetId)
+                                }
+
+                            Button(lang.s("settings.lan_pair_submit")) {
+                                submitLanPair(targetId: effectiveTargetId)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(controller.lanPairingBusy || LanPairingCrypto.normalizeCode(lanPairCodeInput).count != 6)
+                        }
+                    }
+
+                    HStack {
+                        Spacer()
+                        Button(lang.s("settings.cancel")) {
+                            isEnteringLanPairCode = false
+                            lanPairCodeInput = ""
+                            controller.lanPairingFeedbackText = nil
+                        }
+                        .controlSize(.mini)
+                    }
+                }
+                .padding(8)
+                .background(Color.primary.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                HStack(spacing: 6) {
+                    Button(lang.s("settings.lan_show_pair_code")) {
+                        isEnteringLanPairCode = false
+                        controller.startLanPairingHost()
+                    }
+                    .controlSize(.small)
+
+                    Button(lang.s("settings.lan_enter_pair_code")) {
+                        controller.cancelLanPairingHost()
+                        controller.lanPairingFeedbackText = nil
+                        lanPairCodeInput = ""
+                        selectedLanPairPeerId = unpairedNearby.first(where: { $0.isHostingPairing })?.id
+                            ?? unpairedNearby.first?.id ?? ""
+                        isEnteringLanPairCode = true
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            if let feedback = controller.lanPairingFeedbackText, !feedback.isEmpty {
+                Text(feedback)
+                    .font(.system(size: 10))
+                    .foregroundStyle(controller.lanPairingFeedbackIsError ? Color.red : uiGreen)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func submitLanPair(targetId: String) {
+        let code = LanPairingCrypto.normalizeCode(lanPairCodeInput)
+        guard code.count == 6 else { return }
+        controller.submitLanPairingCode(peerId: targetId, code: code) {
+            isEnteringLanPairCode = false
+            lanPairCodeInput = ""
+        }
     }
 
     // MARK: - General Card

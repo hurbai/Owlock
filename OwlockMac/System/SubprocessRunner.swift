@@ -16,7 +16,20 @@ enum SubprocessRunner {
     static let timedOutExitStatus: Int32 = 124
 
     private final class DataBox: @unchecked Sendable {
-        var data = Data()
+        private let lock = NSLock()
+        private var storage = Data()
+
+        func set(_ newData: Data) {
+            lock.lock()
+            storage = newData
+            lock.unlock()
+        }
+
+        func get() -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
     }
 
     @discardableResult
@@ -56,14 +69,16 @@ enum SubprocessRunner {
 
         ioGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            outBox.data = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
+            let readData = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
+            outBox.set(readData)
             try? outPipe.fileHandleForReading.close()
             ioGroup.leave()
         }
 
         ioGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            errBox.data = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
+            let readData = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
+            errBox.set(readData)
             try? errPipe.fileHandleForReading.close()
             ioGroup.leave()
         }
@@ -82,15 +97,20 @@ enum SubprocessRunner {
 
         // 子进程已退出：给管道排空最多 2 秒余量，防止孙进程继承管道写端导致永久阻塞
         let drainDeadline = DispatchTime.now() + 2.0
-        if ioGroup.wait(timeout: drainDeadline) == .timedOut {
+        var drainedCleanly = (ioGroup.wait(timeout: drainDeadline) == .success)
+        if !drainedCleanly {
             try? outPipe.fileHandleForReading.close()
             try? errPipe.fileHandleForReading.close()
-            _ = ioGroup.wait(timeout: .now() + 0.5)
+            drainedCleanly = (ioGroup.wait(timeout: .now() + 0.5) == .success)
         }
 
-        let stdout = String(data: outBox.data, encoding: .utf8)?
+        guard drainedCleanly else {
+            return SubprocessResult(status: proc.terminationStatus, stdout: "", stderr: "")
+        }
+
+        let stdout = String(data: outBox.get(), encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let stderr = String(data: errBox.data, encoding: .utf8)?
+        let stderr = String(data: errBox.get(), encoding: .utf8)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return SubprocessResult(status: proc.terminationStatus, stdout: stdout, stderr: stderr)
     }

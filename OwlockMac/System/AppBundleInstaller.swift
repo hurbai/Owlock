@@ -275,6 +275,7 @@ enum AppBundleInstaller {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         let script = "do shell script \"\(escaped)\" with administrator privileges"
-        return try SubprocessRunner.run("/usr/bin/osascript", arguments: ["-e", script])
+        // 管理员授权弹窗由用户交互输入密码或按 Touch ID，不设超时限制（用户点取消会立即返回）
+        return try SubprocessRunner.run("/usr/bin/osascript", arguments: ["-e", script], timeout: 0)
     }
 }
