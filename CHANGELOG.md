@@ -4,6 +4,18 @@
 
 ---
 
+## [v1.0.32] - 2027-01-02
+
+### 修复（基于真机双机毫秒级调试日志定位）
+- **修复走近催读误杀扫描导致解锁慢 ~1.5 秒**：`readRSSISoon` / `readRSSINow` 现仅对已建连外设触发 `readRSSI()`，外设仍在 `.connecting` 时绝不取消挂起建连或调用 `restartScan()` 丢掉走近第二包广播。
+- **修复主动撤单被 `didDisconnect` 覆盖成 `0.6s` 空窗与让渡恢复自杀**：新增 `intentionalCancelIds` 识别本机主动撤单，保留 `0.20s~0.30s` 极短重挂；收到对端 `yield` / `lost` 刚由 `refreshLanYieldedTargets` 恢复建连的设备不再重复触发 `recoverTarget(force: true)` 自杀刚发起的连接。
+- **修复锁屏态 LAN 转发污染本机平滑器与清零走近确认计数**：锁屏且本机已有新鲜本地蓝牙信号时，正处于本地探距窗口或已命中 `hit1` 等待确认期间，绝不将对端 LAN 信号灌入本机平滑器或重置 `consecutiveApproachHits`。
+- **修复未建连时误触发「主动弱信号让贤」**：`active_weak_handover_yield` 现要求本机确实处于活跃 `.connected` 持主态才允许触发，杜绝锁屏被动扫描瞥见门外弱信号时误让渡蓝牙并消耗 `probe` 冷却。
+- **消除 Watchdog 与建连超时器互掐并收紧长挂起窗口**：Watchdog 仅强制重连假在线 `.connected`，不再每 5.4s 砍断健康 `.connecting` 周期；同时将离座长挂起窗口收紧为 `12s + 0.20s` 极短重挂（保持 >98.3% 在线占比并防 `bluetoothd` 长期发呆）。
+- **单元测试扩展**：新增 `testRecoverDoesNotSabotageHealthyPendingConnect` 与 `testActiveWeakHandoverRequiresActiveConnectedBLEAndLockedLocalIsNotPollutedByRelay`（共 46 项单元测试）。
+
+---
+
 ## [v1.0.31] - 2027-01-02
 
 ### 新增

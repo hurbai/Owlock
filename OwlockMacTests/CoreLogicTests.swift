@@ -383,14 +383,50 @@ final class BLEConnectCycleTimingTests: XCTestCase {
         XCTAssertEqual(second.pendingWindow, 8.0, accuracy: 0.001)
         XCTAssertLessThanOrEqual(second.rehangDelay, 0.5)
 
-        // Sustained departure uses long hardware pending connect (>= 20s) + instant re-hang (<= 0.3s) -> >98% duty cycle
+        // Sustained departure uses balanced 12s hardware pending connect + 0.20s re-hang -> >98% duty cycle without bluetoothd 25s stall
         for count in [2, 3, 10, 100] {
             let steady = SingleModeBLEScanner.connectCycleTiming(forTimeoutCount: count)
-            XCTAssertGreaterThanOrEqual(steady.pendingWindow, 20.0)
-            XCTAssertLessThanOrEqual(steady.rehangDelay, 0.3)
+            XCTAssertEqual(steady.pendingWindow, 12.0, accuracy: 0.001)
+            XCTAssertLessThanOrEqual(steady.rehangDelay, 0.25)
             let dutyCycle = steady.pendingWindow / (steady.pendingWindow + steady.rehangDelay)
             XCTAssertGreaterThan(dutyCycle, 0.98)
         }
+    }
+
+    func testRecoverDoesNotSabotageHealthyPendingConnect() {
+        // Normal watchdog must NOT cancel a healthy 5.4s pending connect inside an 8s or 12s window
+        XCTAssertFalse(SingleModeBLEScanner.shouldCancelConnectingOnRecover(
+            connectingAge: 5.4,
+            pendingWindow: 8.0,
+            interruptConnecting: false
+        ))
+        XCTAssertFalse(SingleModeBLEScanner.shouldCancelConnectingOnRecover(
+            connectingAge: 11.5,
+            pendingWindow: 12.0,
+            interruptConnecting: false
+        ))
+        // Truly stuck (> pendingWindow + 2s) IS cancelled
+        XCTAssertTrue(SingleModeBLEScanner.shouldCancelConnectingOnRecover(
+            connectingAge: 14.1,
+            pendingWindow: 12.0,
+            interruptConnecting: false
+        ))
+        // Peer explicit yield interrupts stale >= 4s pending connect, but NEVER kills a fresh 0.0s connect
+        XCTAssertFalse(SingleModeBLEScanner.shouldCancelConnectingOnRecover(
+            connectingAge: 0.0,
+            pendingWindow: 5.0,
+            interruptConnecting: true
+        ))
+        XCTAssertFalse(SingleModeBLEScanner.shouldCancelConnectingOnRecover(
+            connectingAge: 3.9,
+            pendingWindow: 5.0,
+            interruptConnecting: true
+        ))
+        XCTAssertTrue(SingleModeBLEScanner.shouldCancelConnectingOnRecover(
+            connectingAge: 4.0,
+            pendingWindow: 12.0,
+            interruptConnecting: true
+        ))
     }
 
     func testFailToConnectRetryDelayStaysResponsive() {

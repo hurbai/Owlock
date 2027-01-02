@@ -466,17 +466,25 @@ extension MacAppController {
                 lanCoordinator.publishLocalRSSI(fingerprint: fp, rssi: filteredRSSI)
 
                 // 同局域网共享主机「弱信号提早礼貌让贤」：
-                // 仅当存在同局域网共享对端、本机未正在操作键鼠、且主机信号持续 2 秒弱于 max(锁屏线-2, 解锁线-2) 时，
+                // 仅当存在同局域网共享对端、本机确实持有活跃 BLE 连接（.connected）、未正在操作键鼠、且主机信号持续 2 秒弱于 max(锁屏线-2, 解锁线-2) 时，
                 // 礼貌松手 3.5 秒并通知对端就近接管（15 秒冷却防乒乓，且 3.5s 远低于亮屏 15~20s 静默锁屏线）
                 let hasSharedPeer = lanConflictDetectionEnabled
                     && lanSignalRelayEnabled
                     && lanConflicts.contains(where: { $0.peerRelayEnabled })
+                let isHoldingActiveBLE = singleScanner.isTargetConnected(deviceId)
                 let handoverThreshold = MacLanCoordinator.LanProbePolicy.activeWeakHandoverThreshold(
                     unlockThreshold: rssiThreshold,
                     lockThreshold: lockRssiThreshold
                 )
                 let activelyUsing = !lockedNow && screenMonitor.currentHardwareIdleSeconds < 3.0
-                if hasSharedPeer && !activelyUsing && Double(filteredRSSI) < handoverThreshold {
+                if MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+                    hasSharedPeer: hasSharedPeer,
+                    isHoldingActiveBLE: isHoldingActiveBLE,
+                    isUserActivelyTypingOrMoving: activelyUsing,
+                    filteredRSSI: filteredRSSI,
+                    unlockThreshold: rssiThreshold,
+                    lockThreshold: lockRssiThreshold
+                ) {
                     if let since = state.weakForLanHandoverSince {
                         if now.timeIntervalSince(since) >= MacLanCoordinator.LanProbePolicy.weakHandoverDurationSeconds
                             && now.timeIntervalSince(state.lastLanHandoverAt) >= MacLanCoordinator.LanProbePolicy.weakHandoverCooldownSeconds {
@@ -657,8 +665,12 @@ extension MacAppController {
                 category: "APPROACH",
                 "skip id=\(DebugTrace.shortId(device.id)) reason=lan_relay eff=\(effectiveRSSI)"
             )
-            state.consecutiveApproachHits = 0
-            singleKeyStates[device.id] = state
+            // 若本机无新鲜本地 BLE 信号才清零待确认计数；有新鲜本地 BLE 时绝不让 LAN 转发误伤本机走近确认
+            let hasFreshLocal = state.localLastSeenAt.map { now.timeIntervalSince($0) < 4.0 } ?? false
+            if !hasFreshLocal {
+                state.consecutiveApproachHits = 0
+                singleKeyStates[device.id] = state
+            }
             return
         }
 

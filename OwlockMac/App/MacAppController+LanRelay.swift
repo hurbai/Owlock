@@ -75,7 +75,6 @@ extension MacAppController {
         let now = Date()
         let lockedNow = screenMonitor.isScreenLocked || MacScreenMonitor.queryCurrentLockState()
         var yieldChanged = false
-        var recoverIds: [UUID] = []
 
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
@@ -114,7 +113,6 @@ extension MacAppController {
                 // 保持本机 BLE 开放以便自测真实距离（若此前在让渡态，立刻解除并唤起本地蓝牙）
                 if lanYieldedUntil.removeValue(forKey: dev.id) != nil {
                     yieldChanged = true
-                    recoverIds.append(dev.id)
                 }
                 // 试连 2 秒仍无本地信号（典型为 iPhone 息屏单链路被对端占着），礼貌发 probe 请对端松手 3.5 秒
                 if MacLanCoordinator.LanProbePolicy.shouldSendProbeRequest(
@@ -156,13 +154,26 @@ extension MacAppController {
             if activeLanRelayPeerName != peerHostName {
                 activeLanRelayPeerName = peerHostName
             }
-            handleSingleModeSignal(deviceId: dev.id, rawRSSI: rssi, isLanRelay: true)
+            // 锁屏态若本机已有新鲜本地蓝牙信号且正保持开放测距或有待确认走近命中（hit1），
+            // 绝不用对端 LAN 信号污染本机平滑器或清零 consecutiveApproachHits
+            if MacLanCoordinator.LanProbePolicy.shouldFeedRelayedSignalIntoLocalState(
+                isScreenLocked: lockedNow,
+                hasFreshLocalBLE: hasFreshLocalBLE,
+                keepLocalOpenForProbe: keepLocalOpenForProbe,
+                hasPendingApproachHit: state.consecutiveApproachHits > 0
+            ) {
+                handleSingleModeSignal(deviceId: dev.id, rawRSSI: rssi, isLanRelay: true)
+            } else {
+                DebugTrace.shared.logThrottled(
+                    key: "lan.skip_feed.\(dev.id)",
+                    minInterval: 3.0,
+                    category: "LAN",
+                    "skip_feed_local_fresh id=\(DebugTrace.shortId(dev.id)) local=\(localRSSI.map(String.init) ?? "nil") peer=\(peerHostName)(\(rssi)) hits=\(state.consecutiveApproachHits)"
+                )
+            }
         }
         if yieldChanged {
             refreshLanYieldedTargets(now: now)
-        }
-        for id in recoverIds {
-            singleScanner.recoverTarget(id: id, forceReconnect: false)
         }
     }
 
@@ -181,10 +192,8 @@ extension MacAppController {
         if !resumedIds.isEmpty {
             DebugTrace.shared.log("LAN", "peer_lost peer=\(peerHostName) resumed=[\(resumedIds.map(DebugTrace.shortId).joined(separator: ","))]")
             lastLanHandoverTransitionAt = now
+            // refreshLanYieldedTargets 内部已对刚解除让渡的钥匙立即发起建连与扫描，不再重复强制取消
             refreshLanYieldedTargets(now: now)
-            for id in resumedIds {
-                singleScanner.recoverTarget(id: id, forceReconnect: true)
-            }
         }
         if activeLanRelayPeerName == peerHostName {
             activeLanRelayPeerName = nil
@@ -196,19 +205,20 @@ extension MacAppController {
         guard lanConflictDetectionEnabled, lanSignalRelayEnabled else { return }
         let now = Date()
         lastLanHandoverTransitionAt = now
-        var resumedIds: [UUID] = []
+        var resumedIds: Set<UUID> = []
         for dev in singleModeDevices {
             guard MacLanCoordinator.fingerprint(for: dev.name) == fingerprint else { continue }
             if lanYieldedUntil.removeValue(forKey: dev.id) != nil {
-                resumedIds.append(dev.id)
+                resumedIds.insert(dev.id)
             }
         }
         if !resumedIds.isEmpty {
             refreshLanYieldedTargets(now: now)
         }
         DebugTrace.shared.log("LAN", "peer_yielded_rx peer=\(peerHostName) resumed=[\(resumedIds.map(DebugTrace.shortId).joined(separator: ","))]")
-        for dev in singleModeDevices where MacLanCoordinator.fingerprint(for: dev.name) == fingerprint {
-            singleScanner.recoverTarget(id: dev.id, forceReconnect: true)
+        // 仅对原本未处于让渡态（未由 refreshLanYieldedTargets 刚建连）的钥匙刷新旧挂起，避免 0.0s 自杀刚建好的新连接
+        for dev in singleModeDevices where MacLanCoordinator.fingerprint(for: dev.name) == fingerprint && !resumedIds.contains(dev.id) {
+            singleScanner.recoverTarget(id: dev.id, forceReconnect: false, interruptConnecting: true)
         }
     }
 

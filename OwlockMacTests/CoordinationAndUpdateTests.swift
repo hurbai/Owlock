@@ -263,6 +263,64 @@ final class MacLanCoordinatorTests: XCTestCase {
             -70
         )
     }
+
+    func testActiveWeakHandoverRequiresActiveConnectedBLEAndLockedLocalIsNotPollutedByRelay() {
+        // Not connected (e.g. passive scan while locked) must NEVER trigger active weak handover yield
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+            hasSharedPeer: true,
+            isHoldingActiveBLE: false,
+            isUserActivelyTypingOrMoving: false,
+            filteredRSSI: -90,
+            unlockThreshold: -63,
+            lockThreshold: -69
+        ))
+        // Actively connected & idle & weak below threshold -> yields politely
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+            hasSharedPeer: true,
+            isHoldingActiveBLE: true,
+            isUserActivelyTypingOrMoving: false,
+            filteredRSSI: -79,
+            unlockThreshold: -63,
+            lockThreshold: -69
+        ))
+        // User typing -> never yields
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldTriggerActiveWeakHandover(
+            hasSharedPeer: true,
+            isHoldingActiveBLE: true,
+            isUserActivelyTypingOrMoving: true,
+            filteredRSSI: -79,
+            unlockThreshold: -63,
+            lockThreshold: -69
+        ))
+
+        // Locked with fresh local BLE + open probe window or pending hit1 must NOT feed LAN RSSI into local smoother/hits
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldFeedRelayedSignalIntoLocalState(
+            isScreenLocked: true,
+            hasFreshLocalBLE: true,
+            keepLocalOpenForProbe: true,
+            hasPendingApproachHit: false
+        ))
+        XCTAssertFalse(MacLanCoordinator.LanProbePolicy.shouldFeedRelayedSignalIntoLocalState(
+            isScreenLocked: true,
+            hasFreshLocalBLE: true,
+            keepLocalOpenForProbe: false,
+            hasPendingApproachHit: true
+        ))
+        // Locked with NO fresh local BLE -> still accepts LAN relay for departure sync / wake input
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldFeedRelayedSignalIntoLocalState(
+            isScreenLocked: true,
+            hasFreshLocalBLE: false,
+            keepLocalOpenForProbe: true,
+            hasPendingApproachHit: false
+        ))
+        // Unlocked -> normal LAN relay arbitration allowed
+        XCTAssertTrue(MacLanCoordinator.LanProbePolicy.shouldFeedRelayedSignalIntoLocalState(
+            isScreenLocked: false,
+            hasFreshLocalBLE: true,
+            keepLocalOpenForProbe: false,
+            hasPendingApproachHit: false
+        ))
+    }
 }
 
 final class MacUpdateManagerTests: XCTestCase {

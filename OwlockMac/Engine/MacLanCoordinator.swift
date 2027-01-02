@@ -147,6 +147,41 @@ final class MacLanCoordinator {
         static func activeWeakHandoverThreshold(unlockThreshold: Double, lockThreshold: Double) -> Double {
             max(lockThreshold - 2.0, unlockThreshold - 2.0)
         }
+
+        /// 持主端是否允许触发「弱信号主动让贤」：
+        /// 仅在本机**确实持有活跃 BLE 连接**（`.connected`）且用户未操作键鼠、信号低于让贤线时触发；
+        /// 避免锁屏/未建连状态下仅因被动扫描瞥见远端弱广播而误让渡蓝牙并消耗冷却。
+        static func shouldTriggerActiveWeakHandover(
+            hasSharedPeer: Bool,
+            isHoldingActiveBLE: Bool,
+            isUserActivelyTypingOrMoving: Bool,
+            filteredRSSI: Int,
+            unlockThreshold: Double,
+            lockThreshold: Double
+        ) -> Bool {
+            guard hasSharedPeer, isHoldingActiveBLE, !isUserActivelyTypingOrMoving else {
+                return false
+            }
+            return Double(filteredRSSI) < activeWeakHandoverThreshold(
+                unlockThreshold: unlockThreshold,
+                lockThreshold: lockThreshold
+            )
+        }
+
+        /// 收到局域网转发信号时，是否应灌入本机信号平滑器与走近状态机：
+        /// 锁屏态下若本机已有新鲜本地蓝牙信号且正保持本地开放测距或已有待确认走近命中（`hit1`），
+        /// 绝不用对端转发信号覆盖平滑器或清零 `consecutiveApproachHits`。
+        static func shouldFeedRelayedSignalIntoLocalState(
+            isScreenLocked: Bool,
+            hasFreshLocalBLE: Bool,
+            keepLocalOpenForProbe: Bool,
+            hasPendingApproachHit: Bool
+        ) -> Bool {
+            if isScreenLocked && hasFreshLocalBLE && (keepLocalOpenForProbe || hasPendingApproachHit) {
+                return false
+            }
+            return true
+        }
     }
 
     /// 就近择优 + 确定性主从仲裁：

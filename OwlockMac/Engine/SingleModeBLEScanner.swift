@@ -32,6 +32,8 @@ final class SingleModeBLEScanner: NSObject {
     private var discoveredMap: [UUID: (device: SingleModeDevice, isPhoneOrWatch: Bool, lastSeen: Date)] = [:]
     private var peripheralCache: [UUID: CBPeripheral] = [:]
     private var activePeripherals: [UUID: CBPeripheral] = [:]
+    /// 记录由本机主动调用 `cancelPeripheralConnection` 触发撤单的设备 ID，防止 1ms 后回调的 `didDisconnect` 覆盖极短重挂定时器
+    private var intentionalCancelIds: Set<UUID> = []
     private var lastListEmitAt: Date = .distantPast
     /// 局域网 Bonjour 发现的其他 Mac 主机名（小写）与系统蓝牙缓存中标记为 Computer (Major Class 0x01) 的电脑名，用于从「只看手机/手表」列表中自动排除自定义命名的 Mac
     private var excludedLanMacNames: Set<String> = []
@@ -245,16 +247,35 @@ final class SingleModeBLEScanner: NSObject {
         }
     }
 
+    /// 查询指定钥匙当前是否确实处于主动 GATT `.connected` 状态（区分真正持主连接与仅收到被动扫描广播）
+    func isTargetConnected(_ id: UUID) -> Bool {
+        activePeripherals[id]?.state == .connected
+    }
+
     /// 持续挂起 `cm.connect` 的建连防卡死周期：
-    /// - 前两次超时（刚断链或双机短时争抢）较快刷新（5s / 8s），撤单后仅 0.30~0.35s 立即重挂；
-    /// - 确认离座（>= 2 次超时）后将硬件级挂起窗口拉长至 25s，撤单后仅 0.25s 立即重挂（>99% 在线监听占比），
-    ///   彻底消除此前「挂 5s 歇 10s」导致的进门最长 10 秒空窗盲区。
+    /// - 前两次超时（刚断链或双机短时争抢）较快刷新（5s / 8s），撤单后仅 0.25~0.30s 立即重挂；
+    /// - 确认离座（>= 2 次超时）后采用 12s 硬件级挂起 + 0.20s 极短重挂（>98.3% 在线监听占比），
+    ///   兼顾零长盲区与防止 `bluetoothd` 长期发呆不响应新广播。
     nonisolated static func connectCycleTiming(forTimeoutCount previousTimeouts: Int) -> (pendingWindow: TimeInterval, rehangDelay: TimeInterval) {
         switch max(0, previousTimeouts) {
-        case 0: return (5.0, 0.35)
-        case 1: return (8.0, 0.30)
-        default: return (25.0, 0.25)
+        case 0: return (5.0, 0.30)
+        case 1: return (8.0, 0.25)
+        default: return (12.0, 0.20)
         }
+    }
+
+    /// 判定 `recoverTarget` 是否应当取消当前仍在 `.connecting` 的挂起建连：
+    /// - 常规 Watchdog 仅在真正超过当前周期上限 + 2s（超时器失灵卡死）时介入，绝不与 `connectTimeout` 互相打架；
+    /// - 仅在收到对端 `peer_yielded_rx` 显式让贤（`interruptConnecting == true`）且已挂起 >= 4s 时才主动刷新抢连。
+    nonisolated static func shouldCancelConnectingOnRecover(
+        connectingAge: TimeInterval,
+        pendingWindow: TimeInterval,
+        interruptConnecting: Bool
+    ) -> Bool {
+        if interruptConnecting {
+            return connectingAge >= 4.0
+        }
+        return connectingAge >= pendingWindow + 2.0
     }
 
     /// `didFailToConnect`（房间边缘加密握手失败）时的温和重试延迟：最高封顶 3.0s，避免出现 10s 盲区
@@ -264,6 +285,13 @@ final class SingleModeBLEScanner: NSObject {
         case 2: return 2.0
         default: return 3.0
         }
+    }
+
+    private func cancelIntentionalConnection(_ peripheral: CBPeripheral, id: UUID) {
+        intentionalCancelIds.insert(id)
+        peripheral.delegate = nil
+        activePeripherals.removeValue(forKey: id)
+        centralManager?.cancelPeripheralConnection(peripheral)
     }
 
     private func connectToTargetIfPossible(id: UUID) {
@@ -280,7 +308,7 @@ final class SingleModeBLEScanner: NSObject {
                 return
             }
             if existing.state == .connecting {
-                // CoreBluetooth 的 connect() 永不超时；保留完整的硬件挂起窗口，仅在超过当前周期上限时撤单重挂
+                // CoreBluetooth 的 connect() 永不超时；保留完整的硬件挂起窗口，仅在超过当前周期上限时撤单并交由极短重挂定时器重建
                 let minCancelAge = max(4.5, cycle.pendingWindow - 0.5)
                 if let since = connectingSince[id], Date().timeIntervalSince(since) < minCancelAge {
                     return
@@ -288,10 +316,10 @@ final class SingleModeBLEScanner: NSObject {
                 connectTimeoutTimers[id]?.invalidate()
                 connectTimeoutTimers.removeValue(forKey: id)
                 connectingSince.removeValue(forKey: id)
-                existing.delegate = nil
-                activePeripherals.removeValue(forKey: id)
                 DebugTrace.shared.log("BLE", "connect_cancel_stale id=\(DebugTrace.shortId(id)) priorTimeouts=\(priorTimeouts)")
-                cm.cancelPeripheralConnection(existing)
+                cancelIntentionalConnection(existing, id: id)
+                scheduleReconnect(id: id, delay: cycle.rehangDelay)
+                return
             }
         }
 
@@ -312,6 +340,7 @@ final class SingleModeBLEScanner: NSObject {
             beginScan()
             return
         }
+        intentionalCancelIds.remove(id)
         peripheralCache[id] = target
         activePeripherals[id] = target
         target.delegate = self
@@ -345,21 +374,23 @@ final class SingleModeBLEScanner: NSObject {
                     "connect_timeout id=\(DebugTrace.shortId(id)) count=\(previousTimeouts + 1) rehang=\(String(format: "%.2f", rehangDelay))s"
                 )
 
-                p.delegate = nil
-                self.activePeripherals.removeValue(forKey: id)
                 self.connectingSince.removeValue(forKey: id)
-                cm.cancelPeripheralConnection(p)
+                self.cancelIntentionalConnection(p, id: id)
                 if let fresh = cm.retrievePeripherals(withIdentifiers: [id]).first {
                     self.peripheralCache[id] = fresh
                 }
-                self.restartScan(minInterval: 3.0)
+                if !cm.isScanning {
+                    self.beginScan()
+                } else {
+                    self.restartScan(minInterval: 30.0)
+                }
                 self.scheduleReconnect(id: id, delay: rehangDelay)
             }
         }
     }
 
-    /// 主动恢复指定钥匙的蓝牙测距：解除卡死的 .connecting 或假在线 .connected，并刷新被动扫描窗口
-    func recoverTarget(id: UUID, forceReconnect: Bool = false) {
+    /// 主动恢复指定钥匙的蓝牙测距：解除假在线 `.connected` 或真正超时失灵的 `.connecting`；绝不无故打断正常挂起中的建连或正在接收广播的扫描
+    func recoverTarget(id: UUID, forceReconnect: Bool = false, interruptConnecting: Bool = false) {
         guard isActive,
               let cm = centralManager,
               cm.state == .poweredOn,
@@ -382,9 +413,7 @@ final class SingleModeBLEScanner: NSObject {
                 connectTimeoutTimers[id]?.invalidate()
                 connectTimeoutTimers.removeValue(forKey: id)
                 connectingSince.removeValue(forKey: id)
-                existing.delegate = nil
-                activePeripherals.removeValue(forKey: id)
-                cm.cancelPeripheralConnection(existing)
+                cancelIntentionalConnection(existing, id: id)
                 if !activePeripherals.values.contains(where: { $0.state == .connected }) {
                     rssiPollTimer?.invalidate()
                     rssiPollTimer = nil
@@ -392,46 +421,43 @@ final class SingleModeBLEScanner: NSObject {
                 if let fresh = cm.retrievePeripherals(withIdentifiers: [id]).first {
                     peripheralCache[id] = fresh
                 }
-                restartScan(minInterval: 2.0)
-                scheduleReconnect(id: id, delay: 0.4)
+                restartScan(minInterval: 5.0)
+                scheduleReconnect(id: id, delay: 0.30)
                 return
 
             case .connecting:
                 let priorTimeouts = consecutiveConnectTimeouts[id] ?? 0
+                let pendingWindow = Self.connectCycleTiming(forTimeoutCount: priorTimeouts).pendingWindow
                 let connectingAge = connectingSince[id].map { Date().timeIntervalSince($0) } ?? 999
-                // 已进入长挂起省电监听态（>= 2 次超时）时，不频繁打断正在持续监听的硬件 cm.connect，仅满 20s 顺手刷新一次
-                if priorTimeouts >= 2 && connectingAge < 20.0 {
+                guard Self.shouldCancelConnectingOnRecover(
+                    connectingAge: connectingAge,
+                    pendingWindow: pendingWindow,
+                    interruptConnecting: interruptConnecting
+                ) else {
                     DebugTrace.shared.log(
                         "BLE",
-                        "recover id=\(DebugTrace.shortId(id)) state=connecting action=keep_long_pending age=\(String(format: "%.1f", connectingAge))s priorTimeouts=\(priorTimeouts)"
+                        "recover id=\(DebugTrace.shortId(id)) state=connecting action=keep_pending age=\(String(format: "%.1f", connectingAge))s window=\(String(format: "%.1f", pendingWindow))s"
                     )
-                    restartScan(minInterval: 3.0)
-                    return
-                }
-                let stalled = connectingAge >= 4.0
-                guard forceReconnect || stalled else {
-                    DebugTrace.shared.log(
-                        "BLE",
-                        "recover id=\(DebugTrace.shortId(id)) state=connecting action=wait_not_stalled age=\(String(format: "%.1f", connectingAge))s force=\(forceReconnect)"
-                    )
-                    restartScan(minInterval: 3.0)
+                    if !cm.isScanning {
+                        beginScan()
+                    }
                     return
                 }
                 DebugTrace.shared.log(
                     "BLE",
-                    "recover id=\(DebugTrace.shortId(id)) state=connecting action=cancel_rehang age=\(String(format: "%.1f", connectingAge))s force=\(forceReconnect)"
+                    "recover id=\(DebugTrace.shortId(id)) state=connecting action=cancel_rehang age=\(String(format: "%.1f", connectingAge))s interrupt=\(interruptConnecting)"
                 )
                 connectTimeoutTimers[id]?.invalidate()
                 connectTimeoutTimers.removeValue(forKey: id)
                 connectingSince.removeValue(forKey: id)
-                existing.delegate = nil
-                activePeripherals.removeValue(forKey: id)
-                cm.cancelPeripheralConnection(existing)
+                cancelIntentionalConnection(existing, id: id)
                 if let fresh = cm.retrievePeripherals(withIdentifiers: [id]).first {
                     peripheralCache[id] = fresh
                 }
-                restartScan(minInterval: 2.0)
-                scheduleReconnect(id: id, delay: 0.25)
+                if !cm.isScanning {
+                    beginScan()
+                }
+                scheduleReconnect(id: id, delay: 0.20)
                 return
 
             default:
@@ -446,7 +472,9 @@ final class SingleModeBLEScanner: NSObject {
         if let fresh = cm.retrievePeripherals(withIdentifiers: [id]).first {
             peripheralCache[id] = fresh
         }
-        restartScan(minInterval: 2.0)
+        if !cm.isScanning {
+            beginScan()
+        }
         connectToTargetIfPossible(id: id)
     }
 
@@ -466,9 +494,8 @@ final class SingleModeBLEScanner: NSObject {
         connectTimeoutTimers.removeValue(forKey: id)
         connectingSince.removeValue(forKey: id)
         consecutiveConnectTimeouts.removeValue(forKey: id)
-        if let p = activePeripherals.removeValue(forKey: id) {
-            p.delegate = nil
-            centralManager?.cancelPeripheralConnection(p)
+        if let p = activePeripherals[id] {
+            cancelIntentionalConnection(p, id: id)
         }
         if !activePeripherals.values.contains(where: { $0.state == .connected }) {
             rssiPollTimer?.invalidate()
@@ -489,6 +516,7 @@ final class SingleModeBLEScanner: NSObject {
         connectTimeoutTimers.removeAll()
         connectingSince.removeAll()
         consecutiveConnectTimeouts.removeAll()
+        intentionalCancelIds.removeAll()
         for p in activePeripherals.values {
             p.delegate = nil
             centralManager?.cancelPeripheralConnection(p)
@@ -507,24 +535,35 @@ final class SingleModeBLEScanner: NSObject {
         }
     }
 
-    /// 立即主动读取一次 RSSI（指定设备或全部已连接钥匙；若某钥匙未连上或卡在重连，则顺带唤醒扫描与重连）
+    /// 立即主动读取一次 RSSI（已连接外设立刻 `readRSSI()`；正在 `.connecting` 时仅确保扫描开启，绝不打断建连或重启扫描丢包）
     func readRSSINow(for id: UUID? = nil) {
         guard isActive else { return }
         let ids: [UUID] = id.map { [$0] } ?? Array(targetDeviceIds)
         for targetId in ids {
             if let p = activePeripherals[targetId], p.state == .connected {
                 p.readRSSI()
+            } else if lanYieldedTargetIds.contains(targetId) {
+                continue
+            } else if let p = activePeripherals[targetId], p.state == .connecting {
+                beginScan()
             } else {
-                recoverTarget(id: targetId, forceReconnect: false)
+                beginScan()
+                connectToTargetIfPossible(id: targetId)
             }
         }
     }
 
-    /// 延迟指定秒数后补读一次 RSSI（用于走近趋势快测或首次达标后的快速确认）
+    /// 延迟指定秒数后补读一次 RSSI（仅对已建立主动连接的外设生效，未建连时保持被动扫描零打断以防丢包）
     func readRSSISoon(after delay: TimeInterval, for id: UUID? = nil) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             MainActor.assumeIsolated {
-                self?.readRSSINow(for: id)
+                guard let self, self.isActive else { return }
+                let ids: [UUID] = id.map { [$0] } ?? Array(self.targetDeviceIds)
+                for targetId in ids {
+                    if let p = self.activePeripherals[targetId], p.state == .connected {
+                        p.readRSSI()
+                    }
+                }
             }
         }
     }
@@ -726,6 +765,7 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
                 self.syncScanState()
                 return
             }
+            self.intentionalCancelIds.remove(id)
             let elapsedStr = self.connectingSince[id].map { String(format: "%.2fs", Date().timeIntervalSince($0)) } ?? "n/a"
             DebugTrace.shared.log("BLE", "did_connect id=\(DebugTrace.shortId(id)) elapsed=\(elapsedStr)")
             self.finishModelProbe(id: id)
@@ -749,6 +789,9 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
             guard self.isActive else { return }
             if !self.targetDeviceIds.contains(id) {
                 self.finishModelProbe(id: id)
+                return
+            }
+            if self.activePeripherals[id] == nil && self.intentionalCancelIds.remove(id) != nil {
                 return
             }
             self.connectTimeoutTimers[id]?.invalidate()
@@ -786,6 +829,10 @@ extension SingleModeBLEScanner: CBCentralManagerDelegate {
             guard self.isActive else { return }
             if !self.targetDeviceIds.contains(id) {
                 self.finishModelProbe(id: id)
+                return
+            }
+            if self.activePeripherals[id] == nil && self.intentionalCancelIds.remove(id) != nil {
+                DebugTrace.shared.log("BLE", "did_disconnect_intentional id=\(DebugTrace.shortId(id))")
                 return
             }
             self.connectTimeoutTimers[id]?.invalidate()
