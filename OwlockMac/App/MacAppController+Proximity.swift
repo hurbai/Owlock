@@ -399,20 +399,44 @@ extension MacAppController {
                     isPhoneConnected = false
                     currentRSSI = nil
                 }
-                if isAutoLockActive
-                    && wasPhonePresentInCurrentSession
-                    && !(leaveAction == .startScreenSaver && (screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()))
-                    && screenMonitor.currentHardwareIdleSeconds >= proximityPolicy.requiredIdleSecondsForAutoLock {
+                let neededIdle = proximityPolicy.requiredIdleSecondsForAutoLock
+                var saverBlocked = false
+                var idleNow: TimeInterval? = nil
+                if isAutoLockActive && wasPhonePresentInCurrentSession {
+                    saverBlocked = (leaveAction == .startScreenSaver
+                        && (screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()))
+                    if !saverBlocked {
+                        idleNow = screenMonitor.currentHardwareIdleSeconds
+                    }
+                }
+                if let idleNow, idleNow >= neededIdle {
                     if let deferReasonKey = autoLockDeferralReasonKey() {
+                        DebugTrace.shared.logThrottled(
+                            key: "autolock.gone_skip",
+                            minInterval: 5.0,
+                            category: "AUTOLOCK",
+                            "deferred reason=\(deferReasonKey) linkLost=\(anyKeyLinkLost) silence=\(String(format: "%.1f", freshestSilence))s"
+                        )
                         logAutoLockDeferredIfNeeded(deferReasonKey)
                         return
                     }
+                    DebugTrace.shared.log(
+                        "AUTOLOCK",
+                        "trigger_all_gone linkLost=\(anyKeyLinkLost) silence=\(String(format: "%.1f", freshestSilence))s idle=\(String(format: "%.1f", idleNow))s"
+                    )
                     for key in singleKeyStates.keys {
                         singleKeyStates[key]?.linkLostAt = nil
                     }
                     logEvent(key: anyKeyLinkLost ? "log.lock.link_lost" : "log.lock.all_keys_gone", category: .lock)
                     setEventText(key: "status.devices_left_screen_locked")
                     executeAutoLeaveLock()
+                } else {
+                    DebugTrace.shared.logThrottled(
+                        key: "autolock.gone_skip",
+                        minInterval: 5.0,
+                        category: "AUTOLOCK",
+                        "skip active=\(isAutoLockActive) wasPresent=\(wasPhonePresentInCurrentSession) saver=\(saverBlocked || (leaveAction == .startScreenSaver && (screenMonitor.isScreenSaverActive || MacScreenMonitor.isScreenSaverWindowOnScreen()))) idle=\(String(format: "%.1f", idleNow ?? screenMonitor.currentHardwareIdleSeconds))s needed=\(String(format: "%.1f", neededIdle))s"
+                    )
                 }
             } else if let best = bestFreshFilteredSingleRSSI(now: now) {
                 currentRSSI = best
@@ -942,22 +966,55 @@ extension MacAppController {
             return
         }
         if Double(rssi) < lockRssiThreshold {
+            let now = Date()
+            let neededIdle = proximityPolicy.requiredIdleSecondsForAutoLock
             if weakSignalSince == nil {
-                weakSignalSince = Date()
-            } else if let since = weakSignalSince,
-                      Date().timeIntervalSince(since) >= autoLockDelaySeconds,
-                      screenMonitor.currentHardwareIdleSeconds >= proximityPolicy.requiredIdleSecondsForAutoLock {
-                if let deferReasonKey = autoLockDeferralReasonKey() {
-                    logAutoLockDeferredIfNeeded(deferReasonKey)
-                    return
+                weakSignalSince = now
+                DebugTrace.shared.logThrottled(
+                    key: "autolock.weak",
+                    minInterval: 3.0,
+                    category: "AUTOLOCK",
+                    "rssi=\(rssi) < lock=\(Int(lockRssiThreshold)) elapsed=0.0s/\(String(format: "%.1f", autoLockDelaySeconds))s idle=\(String(format: "%.1f", screenMonitor.currentHardwareIdleSeconds))s/\(String(format: "%.1f", neededIdle))s"
+                )
+            } else if let since = weakSignalSince {
+                let elapsed = now.timeIntervalSince(since)
+                let idleNow = (elapsed >= autoLockDelaySeconds) ? screenMonitor.currentHardwareIdleSeconds : nil
+                if let idleNow, idleNow >= neededIdle {
+                    if let deferReasonKey = autoLockDeferralReasonKey() {
+                        DebugTrace.shared.logThrottled(
+                            key: "autolock.weak",
+                            minInterval: 3.0,
+                            category: "AUTOLOCK",
+                            "deferred reason=\(deferReasonKey) rssi=\(rssi) < lock=\(Int(lockRssiThreshold)) elapsed=\(String(format: "%.1f", elapsed))s/\(String(format: "%.1f", autoLockDelaySeconds))s idle=\(String(format: "%.1f", idleNow))s/\(String(format: "%.1f", neededIdle))s"
+                        )
+                        logAutoLockDeferredIfNeeded(deferReasonKey)
+                        return
+                    }
+                    DebugTrace.shared.log(
+                        "AUTOLOCK",
+                        "trigger_weak rssi=\(rssi) < lock=\(Int(lockRssiThreshold)) elapsed=\(String(format: "%.1f", elapsed))s idle=\(String(format: "%.1f", idleNow))s"
+                    )
+                    weakSignalSince = nil
+                    logEvent(key: "log.lock.weak_signal", category: .lock, args: [String(rssi), String(Int(lockRssiThreshold))])
+                    setEventText(key: "status.left_desk_dbm_screen_locked", [String(rssi)])
+                    executeAutoLeaveLock()
+                } else {
+                    DebugTrace.shared.logThrottled(
+                        key: "autolock.weak",
+                        minInterval: 3.0,
+                        category: "AUTOLOCK",
+                        "rssi=\(rssi) < lock=\(Int(lockRssiThreshold)) elapsed=\(String(format: "%.1f", elapsed))s/\(String(format: "%.1f", autoLockDelaySeconds))s idle=\(String(format: "%.1f", idleNow ?? screenMonitor.currentHardwareIdleSeconds))s/\(String(format: "%.1f", neededIdle))s"
+                    )
                 }
-                weakSignalSince = nil
-                logEvent(key: "log.lock.weak_signal", category: .lock, args: [String(rssi), String(Int(lockRssiThreshold))])
-                setEventText(key: "status.left_desk_dbm_screen_locked", [String(rssi)])
-                executeAutoLeaveLock()
             }
         } else {
-            weakSignalSince = nil
+            if let since = weakSignalSince {
+                DebugTrace.shared.log(
+                    "AUTOLOCK",
+                    "weak_recovered rssi=\(rssi) >= lock=\(Int(lockRssiThreshold)) after=\(String(format: "%.1f", Date().timeIntervalSince(since)))s"
+                )
+                weakSignalSince = nil
+            }
         }
     }
 }

@@ -234,10 +234,12 @@ final class MacScreenMonitor {
     }
 
     @objc private func handleScreenLocked() {
+        DebugTrace.shared.log("SCREEN", "notif_locked")
         updateLockState(true)
     }
 
     @objc private func handleScreenUnlocked() {
+        DebugTrace.shared.log("SCREEN", "notif_unlocked")
         isScreenSaverActive = false
         ScreenSaverSharedState.markStopped()
         updateLockState(false)
@@ -245,12 +247,14 @@ final class MacScreenMonitor {
     }
 
     @objc private func handleScreenSaverDidStart() {
+        DebugTrace.shared.log("SCREEN", "saver_did_start")
         isScreenSaverActive = true
         ScreenSaverSharedState.markStarted()
         syncHighPrecisionLockMonitoring()
     }
 
     @objc private func handleScreenSaverWillStop() {
+        DebugTrace.shared.log("SCREEN", "saver_will_stop")
         ScreenSaverSharedState.markWillStop()
         // macOS 27 上屏保退回锁屏密码框时未必立即发 didstop，1.0s 后自动清除屏保活跃标记并同步回收高频监听，避免后续普通锁屏按键仍按屏保等待或在解锁桌面泄漏 2ms 采样器
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
@@ -272,16 +276,19 @@ final class MacScreenMonitor {
     }
 
     @objc private func handleScreenSaverDidStop() {
+        DebugTrace.shared.log("SCREEN", "saver_did_stop")
         isScreenSaverActive = false
         ScreenSaverSharedState.markStopped()
         syncHighPrecisionLockMonitoring()
     }
 
     @objc private func handleScreenDidWake() {
+        DebugTrace.shared.log("SCREEN", "screen_did_wake")
         triggerIfEligible(reason: "screen_wake")
     }
 
     @objc private func handleSystemDidWake() {
+        DebugTrace.shared.log("SCREEN", "system_did_wake")
         triggerIfEligible(reason: "system_wake")
     }
 
@@ -309,7 +316,12 @@ final class MacScreenMonitor {
                 }
             }
             previousIdleTime = max(previousIdleTime, currentIdle)
+            DebugTrace.shared.log(
+                "SCREEN",
+                "state_change locked=true autoLeave=\(isRecentAutoLeaveLock) strictBlocked=\(isManualLockStrictlyBlocked) autoLeaveCD=\(isAutoLeaveCooldown) idle=\(String(format: "%.1f", currentIdle))s lastUnlockedIdle=\(String(format: "%.1f", lastUnlockedIdleTime))s"
+            )
         } else {
+            let prevUnlockedIdle = lastUnlockedIdleTime
             lastManualLockAt = nil
             pendingAutoLeaveLockAt = nil
             isAutoLeaveCooldown = false
@@ -317,6 +329,10 @@ final class MacScreenMonitor {
             strictBlockedLoggedInCurrentLock = false
             lastUnlockedIdleTime = 0
             previousIdleTime = 0
+            DebugTrace.shared.log(
+                "SCREEN",
+                "state_change locked=false autoLeave=false strictBlocked=\(isManualLockStrictlyBlocked) autoLeaveCD=\(isAutoLeaveCooldown) idle=\(String(format: "%.1f", queryHardwareIdleSeconds()))s lastUnlockedIdle=\(String(format: "%.1f", prevUnlockedIdle))s"
+            )
         }
         syncHighPrecisionLockMonitoring()
         onLockStateChanged?(locked)
@@ -423,13 +439,27 @@ final class MacScreenMonitor {
 
     private func triggerIfEligible(reason: String, allowPendingSaverLock: Bool = false) {
         let lockedNow = Self.queryCurrentLockState()
-        guard lockedNow || allowPendingSaverLock else { return }
+        guard lockedNow || allowPendingSaverLock else {
+            DebugTrace.shared.logThrottled(
+                key: "screen.skip.\(reason).not_locked",
+                minInterval: 2.0,
+                category: "SCREEN",
+                "skip reason=\(reason) why=not_locked"
+            )
+            return
+        }
         if lockedNow && !isScreenLocked {
             updateLockState(true)
         }
 
         // 严格手动锁屏模式：手动锁屏后本轮完全禁止自动解锁，直至用户手输密码解锁
         if isManualLockStrictlyBlocked {
+            DebugTrace.shared.logThrottled(
+                key: "screen.skip.\(reason).strict",
+                minInterval: 2.0,
+                category: "SCREEN",
+                "skip reason=\(reason) why=strict"
+            )
             if !strictBlockedLoggedInCurrentLock {
                 strictBlockedLoggedInCurrentLock = true
                 onStrictManualLockBlocked?()
@@ -441,17 +471,31 @@ final class MacScreenMonitor {
         if let lockedAt = lastManualLockAt {
             let elapsed = Date().timeIntervalSince(lockedAt)
             if elapsed < cooldownSeconds {
+                let remaining = cooldownSeconds - elapsed
+                DebugTrace.shared.logThrottled(
+                    key: "screen.skip.\(reason).cooldown",
+                    minInterval: 2.0,
+                    category: "SCREEN",
+                    "skip reason=\(reason) why=cooldown rem=\(String(format: "%.1f", remaining))s"
+                )
                 let now = Date()
                 if now.timeIntervalSince(lastCooldownLogAt) >= 1.5 {
                     lastCooldownLogAt = now
-                    onCooldownSkipped?(cooldownSeconds - elapsed)
+                    onCooldownSkipped?(remaining)
                 }
                 return
             }
         }
 
         // 防抖：4.5 秒内不重复发挑战（留足屏保等待 + 首轮输入 + 二轮补输窗口）
-        if Date().timeIntervalSince(lastTriggerAt) < 4.5 {
+        let sinceLastTrigger = Date().timeIntervalSince(lastTriggerAt)
+        if sinceLastTrigger < 4.5 {
+            DebugTrace.shared.logThrottled(
+                key: "screen.skip.\(reason).debounce",
+                minInterval: 2.0,
+                category: "SCREEN",
+                "skip reason=\(reason) why=debounce since=\(String(format: "%.1f", sinceLastTrigger))s"
+            )
             return
         }
         lastTriggerAt = Date()
@@ -467,6 +511,10 @@ final class MacScreenMonitor {
             lastWakeUsedKeyboard = false
             lastWakeUsedEnterKey = false
         }
+        DebugTrace.shared.log(
+            "SCREEN",
+            "trigger reason=\(reason) kb=\(lastWakeUsedKeyboard) enter=\(lastWakeUsedEnterKey)"
+        )
         onWakeAttempt?(reason)
     }
 

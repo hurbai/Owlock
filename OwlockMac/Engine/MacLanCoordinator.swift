@@ -370,6 +370,7 @@ final class MacLanCoordinator {
 
         let payload = "{\"type\":\"lost\",\"fp\":\"\(fingerprint)\"}\n"
         guard let data = payload.data(using: .utf8) else { return }
+        DebugTrace.shared.log("LAN_NET", "send_lost fp=\(fingerprint) subs=\(matching.count)")
         for sub in matching {
             sub.connection.send(content: data, completion: .idempotent)
         }
@@ -383,6 +384,7 @@ final class MacLanCoordinator {
 
         let payload = "{\"type\":\"yield\",\"fp\":\"\(fingerprint)\"}\n"
         guard let data = payload.data(using: .utf8) else { return }
+        DebugTrace.shared.log("LAN_NET", "send_yield fp=\(fingerprint) subs=\(matching.count)")
         for sub in matching {
             sub.connection.send(content: data, completion: .idempotent)
         }
@@ -395,6 +397,7 @@ final class MacLanCoordinator {
               sub.isReady else { return }
         let payload = "{\"type\":\"probe\",\"fp\":\"\(fingerprint)\"}\n"
         guard let data = payload.data(using: .utf8) else { return }
+        DebugTrace.shared.log("LAN_NET", "send_probe fp=\(fingerprint) peer=\(sub.peerHostName) peerId=\(peerId)")
         sub.connection.send(content: data, completion: .idempotent)
     }
 
@@ -408,6 +411,17 @@ final class MacLanCoordinator {
         for (peerId, sub) in Array(outgoingSubscriptions) {
             let pingTimedOut = sub.pendingPingSentAt.map { now.timeIntervalSince($0) >= 4.0 } ?? false
             if !sub.isReady || pingTimedOut {
+                if !sub.isReady {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "prepare_timeout src=refresh peer=\(sub.peerHostName) peerId=\(peerId) age=\(String(format: "%.1f", now.timeIntervalSince(sub.createdAt)))s"
+                    )
+                } else {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "ping_timeout src=refresh peer=\(sub.peerHostName) peerId=\(peerId) wait=\(String(format: "%.1f", sub.pendingPingSentAt.map { now.timeIntervalSince($0) } ?? 0))s"
+                    )
+                }
                 sub.connection.cancel()
                 outgoingSubscriptions.removeValue(forKey: peerId)
                 retryTimers[peerId]?.invalidate()
@@ -417,6 +431,12 @@ final class MacLanCoordinator {
                 if peers[peerId]?.protocolVersion ?? 1 >= 2, sub.pendingPingSentAt == nil {
                     sub.pendingPingSentAt = now
                 }
+                DebugTrace.shared.logThrottled(
+                    key: "lan_net.ping_sent.refresh.\(peerId)",
+                    minInterval: 2.0,
+                    category: "LAN_NET",
+                    "ping_sent src=refresh peer=\(sub.peerHostName) peerId=\(peerId) proto=v\(peers[peerId]?.protocolVersion ?? 1)"
+                )
                 sub.connection.send(content: pingData, completion: .idempotent)
             }
         }
@@ -447,6 +467,10 @@ final class MacLanCoordinator {
 
             if !sub.isReady {
                 if now.timeIntervalSince(sub.createdAt) > 6.0 {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "prepare_timeout src=health peer=\(sub.peerHostName) peerId=\(peerId) age=\(String(format: "%.1f", now.timeIntervalSince(sub.createdAt)))s"
+                    )
                     sub.connection.cancel()
                     outgoingSubscriptions.removeValue(forKey: peerId)
                     retryTimers[peerId]?.invalidate()
@@ -459,6 +483,10 @@ final class MacLanCoordinator {
             if supportsPong {
                 if let pingSentAt = sub.pendingPingSentAt {
                     if now.timeIntervalSince(pingSentAt) >= 5.0 {
+                        DebugTrace.shared.log(
+                            "LAN_NET",
+                            "ping_timeout src=health peer=\(sub.peerHostName) peerId=\(peerId) wait=\(String(format: "%.1f", now.timeIntervalSince(pingSentAt)))s"
+                        )
                         sub.connection.cancel()
                         outgoingSubscriptions.removeValue(forKey: peerId)
                         retryTimers[peerId]?.invalidate()
@@ -469,12 +497,20 @@ final class MacLanCoordinator {
                     let probeAfter: TimeInterval = peerHolding ? 12.0 : 45.0
                     if now.timeIntervalSince(sub.lastDataReceivedAt) >= probeAfter {
                         sub.pendingPingSentAt = now
+                        DebugTrace.shared.log(
+                            "LAN_NET",
+                            "ping_sent src=health peer=\(sub.peerHostName) peerId=\(peerId) idle=\(String(format: "%.1f", now.timeIntervalSince(sub.lastDataReceivedAt)))s holding=\(peerHolding)"
+                        )
                         sub.connection.send(content: pingData, completion: .idempotent)
                     }
                 }
             } else {
                 // 兼容旧版（v1，不回 pong）对端：留足高于 12 秒 activeFPs 窗口 + Bonjour 传播延迟的宽限，不误杀静默连接
                 if peerHolding && now.timeIntervalSince(sub.lastDataReceivedAt) > 20.0 {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "v1_stale_timeout peer=\(sub.peerHostName) peerId=\(peerId) idle=\(String(format: "%.1f", now.timeIntervalSince(sub.lastDataReceivedAt)))s"
+                    )
                     sub.connection.cancel()
                     outgoingSubscriptions.removeValue(forKey: peerId)
                     retryTimers[peerId]?.invalidate()
@@ -589,7 +625,8 @@ final class MacLanCoordinator {
         )
         newListener.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
-                if case .failed = state {
+                if case .failed(let error) = state {
+                    DebugTrace.shared.log("LAN_NET", "listener_failed err=\(Self.briefError(error))")
                     self?.listener?.cancel()
                     self?.listener = nil
                 }
@@ -611,7 +648,8 @@ final class MacLanCoordinator {
         let newBrowser = NWBrowser(for: descriptor, using: params)
         newBrowser.stateUpdateHandler = { [weak self] state in
             MainActor.assumeIsolated {
-                if case .failed = state {
+                if case .failed(let error) = state {
+                    DebugTrace.shared.log("LAN_NET", "browser_failed err=\(Self.briefError(error))")
                     self?.browser?.cancel()
                     self?.browser = nil
                 }
@@ -651,6 +689,30 @@ final class MacLanCoordinator {
         }
 
         if nextPeers != peers {
+            if DebugTrace.shared.isEnabled {
+                let previousPeers = peers
+                for (peerId, peer) in nextPeers.sorted(by: { $0.key < $1.key }) {
+                    if let prev = previousPeers[peerId] {
+                        if prev.connectedKeys != peer.connectedKeys || prev.relayEnabled != peer.relayEnabled {
+                            DebugTrace.shared.log(
+                                "LAN_NET",
+                                "peer_updated host=\(peer.hostName) peerId=\(peer.id) proto=v\(peer.protocolVersion) relay=\(peer.relayEnabled) bound=[\(peer.boundKeys.sorted().joined(separator: ","))] connected=[\(peer.connectedKeys.sorted().joined(separator: ","))]"
+                            )
+                        }
+                    } else {
+                        DebugTrace.shared.log(
+                            "LAN_NET",
+                            "peer_discovered host=\(peer.hostName) peerId=\(peer.id) proto=v\(peer.protocolVersion) relay=\(peer.relayEnabled) bound=[\(peer.boundKeys.sorted().joined(separator: ","))] connected=[\(peer.connectedKeys.sorted().joined(separator: ","))]"
+                        )
+                    }
+                }
+                for (peerId, prev) in previousPeers.sorted(by: { $0.key < $1.key }) where nextPeers[peerId] == nil {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "peer_removed host=\(prev.hostName) peerId=\(prev.id) proto=v\(prev.protocolVersion) relay=\(prev.relayEnabled) bound=[\(prev.boundKeys.sorted().joined(separator: ","))] connected=[\(prev.connectedKeys.sorted().joined(separator: ","))]"
+                    )
+                }
+            }
             peers = nextPeers
             let hostNames = Set(nextPeers.values.map { $0.hostName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
             if hostNames != lastPeerHostNames {
@@ -749,7 +811,17 @@ final class MacLanCoordinator {
                 switch state {
                 case .ready:
                     self.receiveFromIncomingSubscriber(subId: sub.id)
-                case .failed, .cancelled:
+                case .failed(let error):
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "server_sub_failed peerId=\(sub.peerId.isEmpty ? "unknown" : sub.peerId) err=\(Self.briefError(error))"
+                    )
+                    self.incomingSubscribers.removeValue(forKey: subId)
+                case .cancelled:
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "server_sub_closed peerId=\(sub.peerId.isEmpty ? "unknown" : sub.peerId) reason=cancelled"
+                    )
                     self.incomingSubscribers.removeValue(forKey: subId)
                 default:
                     break
@@ -767,6 +839,10 @@ final class MacLanCoordinator {
                 if let data, !data.isEmpty {
                     currentSub.buffer.append(data)
                     if currentSub.buffer.count > 4096 {
+                        DebugTrace.shared.log(
+                            "LAN_NET",
+                            "server_sub_closed peerId=\(currentSub.peerId.isEmpty ? "unknown" : currentSub.peerId) reason=buffer_overflow"
+                        )
                         currentSub.connection.cancel()
                         self.incomingSubscribers.removeValue(forKey: subId)
                         return
@@ -774,11 +850,19 @@ final class MacLanCoordinator {
                     self.drainIncomingLines(for: currentSub)
                 }
                 if isComplete || error != nil {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "server_sub_closed peerId=\(currentSub.peerId.isEmpty ? "unknown" : currentSub.peerId) eof=\(isComplete) err=\(error.map { Self.briefError($0) } ?? "none")"
+                    )
                     currentSub.connection.cancel()
                     self.incomingSubscribers.removeValue(forKey: subId)
                 } else if self.relayEnabled {
                     self.receiveFromIncomingSubscriber(subId: subId)
                 } else {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "server_sub_closed peerId=\(currentSub.peerId.isEmpty ? "unknown" : currentSub.peerId) reason=relay_disabled"
+                    )
                     currentSub.connection.cancel()
                     self.incomingSubscribers.removeValue(forKey: subId)
                 }
@@ -800,10 +884,18 @@ final class MacLanCoordinator {
                 sub.peerId = (obj["id"] as? String) ?? ""
                 sub.subscribedKeys = allowed
                 if allowed.isEmpty {
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "server_sub_closed peerId=\(sub.peerId.isEmpty ? "unknown" : sub.peerId) reason=no_matching_keys reqKeys=\(reqKeys.count)"
+                    )
                     sub.connection.cancel()
                     incomingSubscribers.removeValue(forKey: sub.id)
                     return
                 }
+                DebugTrace.shared.log(
+                    "LAN_NET",
+                    "server_subscribed peerId=\(sub.peerId.isEmpty ? "unknown" : sub.peerId) keysCount=\(allowed.count)"
+                )
                 pushCachedRSSI(to: sub)
                 sendPong(to: sub)
             } else if type == "ping" {
@@ -889,6 +981,10 @@ final class MacLanCoordinator {
                     current.isReady = true
                     current.lastDataReceivedAt = Date()
                     current.pendingPingSentAt = nil
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "client_state state=ready peer=\(peerHostName) peerId=\(peerId) keysCount=\(current.subscribedKeys.count)"
+                    )
                     self.sendSubscribePacket(to: current)
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
                     if !self.loggedRelayConnectedPeers.contains(peerId) {
@@ -896,15 +992,32 @@ final class MacLanCoordinator {
                         self.onDiagnosticEvent?("log.lan.relay_connected", [peerHostName], false)
                     }
                     self.recomputeConflictsAndRelay()
-                case .waiting:
+                case .waiting(let error):
                     // Apple Network.framework 在对端重启换端口 / ECONNREFUSED 时会进入 .waiting 而非 .failed，
                     // 必须主动取消并按退避重新解析 Bonjour 端口，否则会永久僵死无套接字！
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "client_state state=waiting peer=\(peerHostName) peerId=\(peerId) err=\(Self.briefError(error))"
+                    )
                     current.isReady = false
                     current.connection.cancel()
                     self.outgoingSubscriptions.removeValue(forKey: peerId)
                     self.scheduleRetryIfStillDesired(peerId: peerId)
                     self.recomputeConflictsAndRelay()
-                case .failed, .cancelled:
+                case .failed(let error):
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "client_state state=failed peer=\(peerHostName) peerId=\(peerId) err=\(Self.briefError(error))"
+                    )
+                    current.isReady = false
+                    self.outgoingSubscriptions.removeValue(forKey: peerId)
+                    self.scheduleRetryIfStillDesired(peerId: peerId)
+                    self.recomputeConflictsAndRelay()
+                case .cancelled:
+                    DebugTrace.shared.log(
+                        "LAN_NET",
+                        "client_state state=cancelled peer=\(peerHostName) peerId=\(peerId)"
+                    )
                     current.isReady = false
                     self.outgoingSubscriptions.removeValue(forKey: peerId)
                     self.scheduleRetryIfStillDesired(peerId: peerId)
@@ -942,6 +1055,12 @@ final class MacLanCoordinator {
                     self.drainOutgoingLines(for: current)
                 }
                 if isComplete || error != nil {
+                    if let error {
+                        DebugTrace.shared.log(
+                            "LAN_NET",
+                            "client_recv_error peer=\(current.peerHostName) peerId=\(peerId) eof=\(isComplete) err=\(Self.briefError(error))"
+                        )
+                    }
                     current.connection.cancel()
                 } else {
                     self.receiveFromOutgoingSubscription(peerId: peerId, connId: connId)
@@ -1005,6 +1124,27 @@ final class MacLanCoordinator {
     }
 
     // MARK: - Helpers
+
+    private static func briefError(_ error: NWError) -> String {
+        switch error {
+        case .posix(let code):
+            let raw = String(describing: error)
+            if let colonIdx = raw.firstIndex(of: ":") {
+                let msg = raw[raw.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
+                if !msg.isEmpty {
+                    return "posix(\(code.rawValue)):\(msg)"
+                }
+            }
+            return "posix(\(code.rawValue))"
+        case .dns(let code):
+            return "dns(\(code))"
+        case .tls(let status):
+            return "tls(\(status))"
+        default:
+            let nsErr = error as NSError
+            return "\(nsErr.domain):\(nsErr.code)"
+        }
+    }
 
     private static func parseCSVSet(_ raw: String?) -> Set<String> {
         guard let raw, !raw.isEmpty else { return [] }
